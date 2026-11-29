@@ -127,7 +127,7 @@ statistical basis for.
 
 ```ts
 interface Fingerprint {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.1.0";
   fingerprintId: string;        // random, per-request/session — NOT a stable device id
   generatedAt: string;
   request: RequestSummary;      // raw method/target/httpVersion, kept verbatim for audit
@@ -137,6 +137,7 @@ interface Fingerprint {
     http: Observation[];
     http2: Observation[];
     clientHints: Observation[];
+    mcp: Observation[];         // declared MCP initialize handshake; empty except on MCP initialize captures (added in 1.1.0 — older stored documents have no such key)
   };
   client: {
     status: "not_submitted" | "submitted";

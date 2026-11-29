@@ -414,4 +414,54 @@ export const SIGNAL_CATALOG: Record<string, CatalogEntry> = {
     description: "Time from the first to the last event.",
     whyItMatters: "Forms completed in a couple of seconds are not human.",
   },
+  "mcp.client_info.name": {
+    title: "MCP client name (declared)",
+    description:
+      "The name the MCP client states for itself in the initialize handshake's clientInfo — e.g. the AI application or library connecting. It is a claim the client makes about itself, not something the server measured.",
+    whyItMatters:
+      "This is the declared half of an MCP client's identity. Compared against the observed network fingerprint of the same connection (JA4, HTTP/2 settings, headers), it is what lets a server check whether a client is what it says it is.",
+    caveats: "Entirely client-supplied and trivially spoofed; any client can send any name. Only meaningful alongside observed signals.",
+    references: [{ title: "MCP specification: lifecycle and clientInfo", url: "https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle" }],
+  },
+  "mcp.client_info.version": {
+    title: "MCP client version (declared)",
+    description: "The version string the MCP client states in clientInfo, alongside its name.",
+    whyItMatters:
+      "Client software changes its network stack between versions, so the declared version is part of what an observed fingerprint should be consistent with — and part of what distinguishes one capture of a client from another.",
+    caveats: "Client-supplied and unverified, like the name it accompanies.",
+  },
+  "mcp.client_info.title": {
+    title: "MCP client title (declared)",
+    description: "An optional human-readable display name the MCP client states in clientInfo, when it sends one.",
+    whyItMatters: "A display label only; some clients send one, most do not. Its presence or absence is itself a small distinguishing trait.",
+    caveats: "Client-supplied and unverified.",
+  },
+  "mcp.protocol_version": {
+    title: "MCP protocol version (declared)",
+    description: "The protocol version the client asks to speak in its initialize request, before the server answers with the version it negotiated.",
+    whyItMatters:
+      "Dates the client's implementation and constrains what the session can do: the handshake itself exists only in the 2025-era protocol; the 2026 revision removed initialize, so a client speaking it declares nothing at all.",
+    caveats: "Client-supplied; the server's response, not this request value, is what the session actually uses.",
+  },
+  "mcp.capabilities": {
+    title: "MCP client capabilities (declared)",
+    description:
+      "The capability keys the client advertises in initialize — e.g. roots, sampling, elicitation, plus any experimental keys — recorded as a sorted list; the raw handshake is kept with the observation.",
+    whyItMatters:
+      "Two clients with the same name and version but different advertised capabilities are different builds or configurations. The capability set is the closest thing the handshake has to a fingerprint of its own.",
+    caveats: "Client-supplied and unverified; a client may advertise capabilities it does not really implement.",
+  },
+  "mcp.transport": {
+    title: "MCP transport",
+    description: "How the MCP session reached this server. This endpoint is streamable HTTP; stdio sessions never touch the network and leave nothing to observe.",
+    whyItMatters:
+      "The transport decides what can be observed at all: a remote client has a TLS/HTTP fingerprint, a stdio client (or one behind a bridge) does not present its own.",
+  },
+  "mcp.bridge": {
+    title: "MCP bridge (declared for the run)",
+    description:
+      "Recorded when the connection is known to arrive through a bridge such as mcp-remote, which a stdio-only client spawns to reach a remote server.",
+    whyItMatters:
+      "With a bridge, the observed network stack — JA4, HTTP/2 settings, headers — is the bridge's, not the client's. Only the declared clientInfo comes from the real client, relayed by the bridge. A capture that hides this invites a wrong conclusion.",
+  },
 };

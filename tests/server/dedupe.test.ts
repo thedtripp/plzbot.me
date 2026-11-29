@@ -35,6 +35,7 @@ function fp(over: (f: Fingerprint) => void = () => {}): Fingerprint {
       ],
       http2: [observed("http2.stream_id", "http2", "server", "x", 1), observed("http2.settings", "http2", "server", "x", { initialWindowSize: 6291456 })],
       clientHints: [],
+      mcp: [],
     },
     client: null,
     derived: [{ id: "derived.ja4", derivedFrom: [], value: "t13d1715h1_5b57614c22b0_5c2c66f702b0", method: "m", status: "computed" }],
@@ -92,6 +93,25 @@ describe("fingerprintHash: things that identify the client DO change the fingerp
     f.server.http = f.server.http.filter((o) => o.id !== "http.headers.accept");
   });
   differs("IP class (a private address is not the same as a public one)", (f) => set(f, "network", "network.client_ip_class", "private"));
+  differs("the declared MCP client name", (f) => {
+    f.server.mcp = [observed("mcp.client_info.name", "mcp", "server", "x", "claude-code")];
+  });
+  differs("the declared MCP client version", (f) => {
+    f.server.mcp = [observed("mcp.client_info.name", "mcp", "server", "x", "claude-code"), observed("mcp.client_info.version", "mcp", "server", "x", "1.0.0")];
+  });
+  differs("the declared MCP capabilities", (f) => {
+    f.server.mcp = [observed("mcp.capabilities", "mcp", "server", "x", { roots: {} }, ["roots"])];
+  });
+  it("identical MCP handshakes on the same stack hash the same (and a handshake is not a plain web visit)", () => {
+    const hs = () => [
+      observed("mcp.client_info.name", "mcp", "server", "x", "claude-code"),
+      observed("mcp.client_info.version", "mcp", "server", "x", "1.0.0"),
+      observed("mcp.capabilities", "mcp", "server", "x", { roots: {}, sampling: {} }, ["roots", "sampling"]),
+    ];
+    const a = fingerprintHash(fp((f) => (f.server.mcp = hs())));
+    expect(a).toBe(fingerprintHash(fp((f) => (f.server.mcp = hs()))));
+    expect(a).not.toBe(fingerprintHash(fp()));
+  });
   differs("any browser-collected signal", (f) => {
     f.client = { status: "submitted", navigator: [observed("browser.navigator.language", "browser.navigator", "client", "x", "en-US")], screen: [], hardware: [], graphics: [], audio: [], fonts: [], media: [], storage: [], apis: [], automation: [] };
   });

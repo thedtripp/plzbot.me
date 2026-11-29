@@ -75,7 +75,7 @@ describe("automatic collection in a real (automated) browser", () => {
       page.evaluate(() => (window as any).__plzbotFingerprint),
     );
 
-    expect(fp.schemaVersion).toBe("1.0.0");
+    expect(fp.schemaVersion).toBe("1.1.0");
     expect(fp.client.status).toBe("submitted");
     for (const group of ["navigator", "screen", "hardware", "graphics", "audio", "fonts", "media", "storage", "apis", "automation"]) {
       expect(fp.client[group].length).toBeGreaterThan(0);
