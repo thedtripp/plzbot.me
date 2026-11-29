@@ -53,6 +53,8 @@ async function buildServerHalf(
     http: collectHttp(req),
     http2: collectHttp2(req),
     clientHints: collectClientHints(req),
+    // Only the MCP route populates this (from the initialize handshake); see collectors/mcp.ts.
+    mcp: [],
   };
   // Derived values read the connection's TLS metadata, which disappears once the client closes
   // the socket, so compute them now, before the (possibly slow) reverse-DNS await below.

@@ -4,7 +4,7 @@
  * the shape of a fingerprint is defined.
  */
 
-export const SCHEMA_VERSION = "1.0.0" as const;
+export const SCHEMA_VERSION = "1.1.0" as const;
 
 export type ObservationStatus =
   | "observed"
@@ -19,6 +19,7 @@ export type SignalCategory =
   | "http"
   | "http2"
   | "client_hints"
+  | "mcp"
   | "browser.navigator"
   | "browser.screen"
   | "browser.hardware"
@@ -93,6 +94,8 @@ export interface ServerSignals {
   http: Observation[];
   http2: Observation[];
   clientHints: Observation[];
+  /** MCP initialize handshake, declared by the client. Empty except on MCP initialize captures. */
+  mcp: Observation[];
 }
 
 export interface ClientSignals {

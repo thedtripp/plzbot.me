@@ -124,7 +124,7 @@ describe("GET /api/v1/fingerprint over HTTP/1.1 (curl-like client)", () => {
   it("returns a server-only fingerprint with client: null", async () => {
     const { status, body } = await httpsGetJson("/api/v1/fingerprint", { "user-agent": "curl/8.4.0" });
     expect(status).toBe(200);
-    expect(body.schemaVersion).toBe("1.0.0");
+    expect(body.schemaVersion).toBe("1.1.0");
     expect(body.client).toBeNull();
     expect(body.request.httpVersion).toBe("1.1");
 

@@ -6,8 +6,8 @@ import { migrateLegacy } from "./legacy.js";
 import { StorageLimiter, limiterKey } from "./rateLimit.js";
 import { INSERT_VISIT, SCHEMA, visitParams } from "./schema.js";
 
-/** page_view = HTML request, api_get = GET /api/v1/fingerprint, client_submit = browser POST, mcp = fingerprint_me tool call. */
-export type FingerprintKind = "page_view" | "api_get" | "client_submit" | "mcp";
+/** page_view = HTML request, api_get = GET /api/v1/fingerprint, client_submit = browser POST, mcp = fingerprint_me tool call, mcp_initialize = MCP initialize handshake capture. */
+export type FingerprintKind = "page_view" | "api_get" | "client_submit" | "mcp" | "mcp_initialize";
 
 export interface FingerprintStore {
   /** Fire-and-forget: never throws and never blocks the request. */

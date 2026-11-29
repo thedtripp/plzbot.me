@@ -10,7 +10,7 @@ function fp(overrides: Partial<Fingerprint>): Fingerprint {
     fingerprintId: "t",
     generatedAt: new Date().toISOString(),
     request: { method: "GET", httpVersion: "2.0", target: "/", scheme: "https", receivedAt: new Date().toISOString() },
-    server: { network: [], tls: [], http: [], http2: [], clientHints: [] },
+    server: { network: [], tls: [], http: [], http2: [], clientHints: [], mcp: [] },
     client: null,
     derived: [],
     interpretation: { assessments: [] },
@@ -32,6 +32,7 @@ describe("transport consistency rules", () => {
         http: [observed("http.headers.user_agent", "http", "server", "http_header", CHROME_UA)],
         http2: [],
         clientHints: [],
+        mcp: [],
         tls: [
           observed("tls.clienthello.cipher_suites", "tls", "server", "self_observed_clienthello", [0x1301]),
           observed("tls.clienthello.grease", "tls", "server", "self_observed_clienthello", { ciphers: [], extensions: [], groups: [], versions: [] }, false),
@@ -55,6 +56,7 @@ describe("transport consistency rules", () => {
         network: [],
         http: [observed("http.headers.user_agent", "http", "server", "http_header", CHROME_UA)],
         clientHints: [],
+        mcp: [],
         tls: [
           observed("tls.clienthello.cipher_suites", "tls", "server", "self_observed_clienthello", [0x1301]),
           observed("tls.clienthello.grease", "tls", "server", "self_observed_clienthello", { ciphers: ["0x0a0a"], extensions: [], groups: [], versions: [] }, true),
@@ -79,6 +81,7 @@ describe("transport consistency rules", () => {
         network: [],
         http: [observed("http.headers.user_agent", "http", "server", "http_header", CHROME_UA)],
         clientHints: [],
+        mcp: [],
         tls: [],
         http2: [
           observed("http2.settings", "http2", "server", "x", { headerTableSize: 4096, enablePush: true, initialWindowSize: 65535, maxHeaderListSize: 4294967295 }),

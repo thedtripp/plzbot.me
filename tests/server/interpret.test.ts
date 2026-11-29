@@ -3,7 +3,7 @@ import { runInterpretation } from "../../src/server/interpret/engine.js";
 import { SCHEMA_VERSION, observed, type Fingerprint } from "../../src/shared/schema/types.js";
 
 function emptyServer(): Fingerprint["server"] {
-  return { network: [], tls: [], http: [], http2: [], clientHints: [] };
+  return { network: [], tls: [], http: [], http2: [], clientHints: [], mcp: [] };
 }
 
 function baseFingerprint(overrides: Partial<Fingerprint> = {}): Fingerprint {
