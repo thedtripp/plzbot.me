@@ -137,8 +137,10 @@ tests/
 Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DATABASE_URL`).
 
 - **What is saved:** every fingerprint the server builds, tagged with a `kind`: `page_view`
-  (a request for `/` or `/index.html`, so crawlers and agents that never run JavaScript still
-  leave a record), `api_get` (`GET /api/v1/fingerprint`) and `client_submit` (the browser's
+  (a request for one of the public pages, `/robots.txt` or `/sitemap.xml`, listed in
+  `RECORDED_PATHS` in `src/server/app.ts`, so crawlers and agents that never run JavaScript
+  still leave a record; a well-behaved crawler fetches `robots.txt` first, sometimes only
+  that), `api_get` (`GET /api/v1/fingerprint`) and `client_submit` (the browser's
   `POST /api/v1/fingerprint/client`). Static files and `/healthz` are not saved.
 - **Identical fingerprints are stored once; every visit is kept** (`schema.ts`, `dedupe.ts`).
   Table `fingerprint_docs` holds one row per distinct fingerprint: `hash`, `first_seen`, `ja4` and
