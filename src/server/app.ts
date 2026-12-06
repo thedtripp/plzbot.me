@@ -12,6 +12,16 @@ import { parseTrace } from "./behavior/validate.js";
 import { computeFeatures } from "./behavior/features.js";
 import { assess } from "./behavior/rules.js";
 import { mcpRoute } from "./mcp/server.js";
+import { robotsTxt, sitemapXml } from "./http/crawl.js";
+
+/**
+ * GET paths whose requests are stored as page views. robots.txt and the
+ * sitemap are here because a well-behaved crawler fetches them before (or
+ * instead of) any page, so they are often its only visit.
+ */
+export const RECORDED_PATHS: readonly string[] = [
+  "/", "/index.html", "/behavior", "/behavior.html", "/docs.html", "/robots.txt", "/sitemap.xml",
+];
 
 function json(res: Parameters<Handler>[1], status: number, body: unknown): void {
   res.statusCode = status;
@@ -48,6 +58,22 @@ export function createApp(config: RuntimeConfig = loadConfig(), store: Fingerpri
     const fp = await buildFingerprint(req, body as ClientSubmission | undefined, config);
     store?.save(fp, "client_submit");
     json(res, 200, fp);
+  });
+
+  router.get("/robots.txt", (_req, res) => {
+    res.setHeader("content-type", "text/plain; charset=utf-8");
+    res.end(robotsTxt(config.publicOrigin));
+  });
+
+  router.get("/sitemap.xml", (_req, res) => {
+    if (!config.publicOrigin) {
+      res.statusCode = 404;
+      res.setHeader("content-type", "text/plain");
+      res.end("Not found");
+      return;
+    }
+    res.setHeader("content-type", "application/xml; charset=utf-8");
+    res.end(sitemapXml(config.publicOrigin));
   });
 
   router.get("/behavior", (req, res) => {
@@ -108,7 +134,7 @@ export function createApp(config: RuntimeConfig = loadConfig(), store: Fingerpri
   // fresh connection legitimately won't have them yet.
   return (req, res) => {
     // Also record page requests, so a crawler or agent that never runs JS still leaves a record.
-    if (store && req.method === "GET" && ["/", "/index.html", "/behavior", "/behavior.html"].includes((req.url ?? "").split("?")[0]!)) {
+    if (store && req.method === "GET" && RECORDED_PATHS.includes((req.url ?? "").split("?")[0]!)) {
       buildFingerprint(req, undefined, config).then((fp) => store.save(fp, "page_view"), () => {});
     }
     res.setHeader("Accept-CH", ACCEPT_CH_VALUE);
