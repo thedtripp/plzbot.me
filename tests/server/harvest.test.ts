@@ -125,7 +125,7 @@ describe("local verification", () => {
 
 describe("Agent Fingerprints API verification", () => {
   const gptbot = CRAWLERS.find((r) => r.id === "openai-gptbot")!;
-  const api = { baseUrl: "http://127.0.0.1:1", apiKey: "k", timeoutMs: 1000, limitPerMinute: 0, limitPerHour: 0, globalPerMinute: 0, globalPerDay: 0 };
+  const api = { baseUrl: "http://127.0.0.1:1", apiKey: "k", timeoutMs: 1000, limitPerMinute: 0, limitPerHour: 0, globalPerMinute: 0, globalPerDay: 0, idToken: "off" as const, metadataUrls: [] };
 
   function fakeFetch(calls: any[]): typeof fetch {
     return (async (_url: string, init: RequestInit) => {

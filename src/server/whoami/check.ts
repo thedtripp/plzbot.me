@@ -6,6 +6,7 @@ import { classifyIp } from "../runtime/ipClass.js";
 import { matchAgentSignature, type ClientSignatureMatch } from "../derive/agentSignatures.js";
 import { StorageLimiter, limiterKey } from "../storage/rateLimit.js";
 import { isSecretHeader } from "../privacy/redact.js";
+import { MetadataIdTokenSource } from "./idToken.js";
 
 /**
  * The "Who are you?" page's server-side check: what the visitor claims to be (its User-Agent, and
@@ -200,9 +201,10 @@ export function parseApiResult(body: unknown): ApiResult | null {
 
 type Post = { status: number; body: unknown } | { error: string };
 
-async function post(api: CheckApiConfig, payload: unknown, signal: AbortSignal): Promise<Post> {
+async function post(api: CheckApiConfig, idToken: string | null, payload: unknown, signal: AbortSignal): Promise<Post> {
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
   if (api.apiKey) headers["x-api-key"] = api.apiKey;
+  if (idToken) headers.authorization = `Bearer ${idToken}`;
   let res: Response;
   try {
     res = await fetch(`${api.baseUrl}/v1/check`, { method: "POST", headers, body: JSON.stringify(payload), redirect: "error", signal });
@@ -238,6 +240,17 @@ export function createGlobalCheckLimiter(api: CheckApiConfig | null): StorageLim
 
 const GLOBAL_KEY = "all-visitors";
 
+/** Where checkVisitor gets a Google ID token for a private Cloud Run API. */
+export interface IdTokenProvider {
+  get(): Promise<string>;
+}
+
+/** The ID token source for this config, or null when the API is called with the key alone. */
+export function createIdTokenProvider(api: CheckApiConfig | null): IdTokenProvider | null {
+  if (!api || api.idToken !== "metadata") return null;
+  return new MetadataIdTokenSource({ audience: new URL(api.baseUrl).origin, metadataUrls: api.metadataUrls, timeoutMs: Math.min(api.timeoutMs, 2000) });
+}
+
 function busy(tier: string): CheckOutcome {
   const when = tier === "day" ? "today" : "this minute";
   return { status: "unavailable", reason: `The check is busy right now: this server has used all its checks for ${when}, so this one was skipped. Try again later.` };
@@ -249,6 +262,7 @@ export async function checkVisitor(
   api: CheckApiConfig | null,
   limiter: StorageLimiter,
   global: StorageLimiter,
+  idTokens: IdTokenProvider | null = null,
 ): Promise<CheckOutcome> {
   if (!api) return { status: "not_configured", reason: "This server is not connected to the Agent Fingerprints API, so the claim was not checked." };
   if (limiter.check(limiterKey(visitor.ip))) {
@@ -262,10 +276,19 @@ export async function checkVisitor(
   if (visitor.signedRequest) query.signed_request = visitor.signedRequest;
   if (Object.keys(query).length === 0) return { status: "unavailable", reason: "There was nothing to check: no user agent, address or TLS fingerprint." };
 
+  const signal = AbortSignal.timeout(api.timeoutMs);
+  let idToken: string | null = null;
+  if (idTokens) {
+    // Any failure is reported in general terms only: no token, no metadata server answer.
+    try {
+      idToken = await idTokens.get();
+    } catch {
+      return { status: "unavailable", reason: "This server could not get its Google sign-in for the check, so the claim was not checked." };
+    }
+  }
   const over = global.check(GLOBAL_KEY);
   if (over) return busy(over);
-  const signal = AbortSignal.timeout(api.timeoutMs);
-  let res = await post(api, query, signal);
+  let res = await post(api, idToken, query, signal);
   let note: string | undefined;
   // The API rejects a malformed signed request with 400. Check the rest of the request instead.
   // The retry is a second API call, so it needs room under the global caps too.
@@ -275,11 +298,13 @@ export async function checkVisitor(
     if (Object.keys(query).length) {
       const overOnRetry = global.check(GLOBAL_KEY);
       if (overOnRetry) return busy(overOnRetry);
-      res = await post(api, query, signal);
+      res = await post(api, idToken, query, signal);
     }
   }
   if ("error" in res) return { status: "unavailable", reason: res.error };
-  if (res.status === 401 || res.status === 403) return { status: "unavailable", reason: "The check was refused: this server's API key is missing or wrong." };
+  if (res.status === 401) return { status: "unavailable", reason: "The check was refused: this server's API key is missing or wrong." };
+  // A private Cloud Run service answers 403 itself when the Google ID token is missing or not allowed.
+  if (res.status === 403) return { status: "unavailable", reason: "The check was refused: this server is not allowed to call the API (its Google sign-in or API key was not accepted)." };
   if (res.status === 429) return { status: "unavailable", reason: "The check is busy (rate limited). Try again later." };
   if (res.status !== 200) return { status: "unavailable", reason: `The check failed (HTTP ${res.status}).` };
   const result = parseApiResult(res.body);

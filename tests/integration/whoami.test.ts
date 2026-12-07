@@ -376,3 +376,93 @@ describe("GET /whoami global caps (review 7, R-330)", () => {
     expect(api.requests).toHaveLength(20);
   });
 });
+
+describe("GET /whoami with a Google ID token (private Cloud Run API)", () => {
+  const exp = () => Math.floor(Date.now() / 1000) + 3600;
+  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const TOKEN = `${part({ alg: "RS256" })}.${part({ exp: exp(), email: "vm@example.iam" })}.SIGNATURE`;
+  let api: FakeApi;
+  let metadata: http.Server;
+  let metadataRequests: http.IncomingHttpHeaders[];
+  let metadataAnswer: { status: number; body: string };
+  let app: { server: http.Server; port: number };
+
+  beforeAll(async () => {
+    api = await startFakeApi();
+    metadataRequests = [];
+    metadata = http.createServer((req, res) => {
+      metadataRequests.push(req.headers);
+      res.statusCode = metadataAnswer.status;
+      res.end(metadataAnswer.body);
+    });
+    const mdPort = await listen(metadata);
+    app = await startApp({
+      PLZBOT_CHECK_API_URL: api.url,
+      PLZBOT_CHECK_API_KEY: "test-key",
+      PLZBOT_CHECK_API_ID_TOKEN: "metadata",
+      PLZBOT_CHECK_API_METADATA_URL: `http://127.0.0.1:${mdPort}`,
+      PLZBOT_CHECK_API_TIMEOUT_MS: "500",
+      PLZBOT_CHECK_LIMIT_PER_MINUTE: "0",
+      PLZBOT_CHECK_LIMIT_PER_HOUR: "0",
+      PLZBOT_CHECK_GLOBAL_PER_MINUTE: "0",
+      PLZBOT_CHECK_GLOBAL_PER_DAY: "0",
+    });
+  });
+  afterAll(async () => {
+    await close(app.server);
+    await close(api.server);
+    await close(metadata);
+  });
+
+  it("sends the ID token with the API key, fetches it once, and never shows it", async () => {
+    metadataAnswer = { status: 200, body: TOKEN };
+    api.requests = [];
+    api.respond = () => ({ status: 200, body: apiResult("verified") });
+    const html = await get(app.port, "/whoami", { "user-agent": GOOGLEBOT });
+    const json = await get(app.port, "/whoami?format=json", { "user-agent": GOOGLEBOT });
+    expect(api.requests).toHaveLength(2);
+    for (const r of api.requests) {
+      expect(r.headers.authorization).toBe(`Bearer ${TOKEN}`);
+      expect(r.headers["x-api-key"]).toBe("test-key");
+    }
+    expect(metadataRequests).toHaveLength(1); // cached
+    expect(metadataRequests[0]!["metadata-flavor"]).toBe("Google");
+    expect(JSON.parse(json.body).check.status).toBe("ok");
+    for (const page of [html.body, json.body]) {
+      expect(page).not.toContain("SIGNATURE");
+      expect(page).not.toContain("test-key");
+    }
+  });
+
+  it("says the check is unavailable, without details, when no token can be had, and does not call the API", async () => {
+    const fresh = await startApp({
+      PLZBOT_CHECK_API_URL: api.url,
+      PLZBOT_CHECK_API_KEY: "test-key",
+      PLZBOT_CHECK_API_ID_TOKEN: "metadata",
+      PLZBOT_CHECK_API_METADATA_URL: `http://127.0.0.1:${(metadata.address() as AddressInfo).port}`,
+    });
+    try {
+      metadataAnswer = { status: 404, body: "SECRET metadata error body" };
+      api.requests = [];
+      const res = await get(fresh.port, "/whoami?format=json", { "user-agent": GOOGLEBOT });
+      expect(res.status).toBe(200);
+      const body = JSON.parse(res.body);
+      expect(body.check.status).toBe("unavailable");
+      expect(body.check.reason).toContain("Google sign-in");
+      expect(res.body).not.toContain("SECRET");
+      expect(res.body).not.toContain("404");
+      expect(api.requests).toHaveLength(0);
+      const html = await get(fresh.port, "/whoami", { "user-agent": GOOGLEBOT });
+      expect(html.body).toContain('<span class="verdict-badge neutral">Check unavailable</span>');
+    } finally {
+      await close(fresh.server);
+    }
+  });
+
+  it("explains a 403 from Google as a refused sign-in", async () => {
+    metadataAnswer = { status: 200, body: TOKEN };
+    api.respond = () => ({ status: 403, body: { error: "forbidden" } });
+    const res = await get(app.port, "/whoami?format=json", { "user-agent": GOOGLEBOT });
+    expect(JSON.parse(res.body).check.reason).toContain("not allowed to call the API");
+  });
+});
