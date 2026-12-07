@@ -2,7 +2,7 @@ import dns from "node:dns";
 import { isIP } from "node:net";
 import type { CheckApiConfig } from "../runtime/config.js";
 import { ipToBigInt } from "../runtime/ip2asn.js";
-import { parseApiResult } from "../whoami/check.js";
+import { createIdTokenProvider, parseApiResult, type IdTokenProvider } from "../whoami/check.js";
 import { prefixContains, type FeedSnapshots } from "./dataset.js";
 import type { CrawlerRule, Verifier, VerifyResult } from "./types.js";
 
@@ -11,7 +11,8 @@ import type { CrawlerRule, Verifier, VerifyResult } from "./types.js";
  * count (its IP feed, or forward-confirmed reverse DNS).
  *
  *  - ApiVerifier asks the Agent Fingerprints API (POST /v1/check) and keeps only a `verified`
- *    verdict. The API applies the feed as it was when the visit happened.
+ *    verdict. The API applies the feed as it was when the visit happened. A private Cloud Run API
+ *    also gets a Google ID token from the VM's metadata server (PLZBOT_CHECK_API_ID_TOKEN, as for /whoami).
  *  - LocalVerifier does it here: the IP feed snapshots of a local dataset checkout (--dataset), then
  *    forward-confirmed reverse DNS. Reverse DNS is checked as of today, not as of the visit.
  */
@@ -26,12 +27,21 @@ export class ApiVerifier implements Verifier {
   constructor(
     private readonly api: CheckApiConfig,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly idTokens: IdTokenProvider | null = createIdTokenProvider(api),
   ) {}
 
   async verify(rule: CrawlerRule, ip: string, userAgent: string, ja4: string | null, time: string): Promise<VerifyResult> {
     const fail = (reason: string): VerifyResult => ({ verified: false, recordId: null, method: "none", source: this.source, reason });
     const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
     if (this.api.apiKey) headers["x-api-key"] = this.api.apiKey;
+    if (this.idTokens) {
+      // The token is cached by the provider; a failure says nothing about the claim.
+      try {
+        headers.authorization = `Bearer ${await this.idTokens.get()}`;
+      } catch {
+        return fail("api_id_token_unavailable");
+      }
+    }
     const body: Record<string, string> = { ua: userAgent.slice(0, MAX_UA), ip, time };
     if (ja4) body.ja4 = ja4;
     let status: number;
@@ -49,7 +59,9 @@ export class ApiVerifier implements Verifier {
     } catch {
       return fail("api_unreachable");
     }
-    if (status === 401 || status === 403) return fail("api_key_refused");
+    if (status === 401) return fail("api_key_refused");
+    // A private Cloud Run service answers 403 itself when the ID token is missing or not allowed.
+    if (status === 403) return fail("api_access_refused");
     if (status === 429) return fail("api_rate_limited");
     if (status !== 200) return fail(`api_http_${status}`);
     const result = parseApiResult(json);
