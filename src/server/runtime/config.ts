@@ -42,6 +42,20 @@ export interface RuntimeConfig {
   storeLimitPerDay: number;
   /** Stop saving full records once the fingerprints table passes this many MB (0 = no cap). Protects a small free-tier database. */
   storeMaxTableMb: number;
+  /** Agent Fingerprints API used by the "Who are you?" page (/whoami). Null = the page says the check is unavailable. */
+  checkApi: CheckApiConfig | null;
+}
+
+export interface CheckApiConfig {
+  /** Base URL, e.g. https://api.example (POST {baseUrl}/v1/check). */
+  baseUrl: string;
+  /** Sent as X-API-Key. Null when the API runs without keys (DEV_OPEN=1, local only). A secret. */
+  apiKey: string | null;
+  /** Abort the check after this long; the page then says the check is unavailable. */
+  timeoutMs: number;
+  /** Max checks per visitor (IPv4 address / IPv6 /64) per minute and per hour. 0 disables a tier. */
+  limitPerMinute: number;
+  limitPerHour: number;
 }
 
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -61,6 +75,27 @@ export function parseTrustedProxy(raw: string | undefined, headerRaw: string | u
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 0) throw new Error(`PLZBOT_TRUST_PROXY must be a hop count or true/false, got "${raw}"`);
   return { hops: n, clientIpHeader: header };
+}
+
+export function parseCheckApi(env: NodeJS.ProcessEnv): CheckApiConfig | null {
+  const raw = env.PLZBOT_CHECK_API_URL?.trim();
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`PLZBOT_CHECK_API_URL must be an http or https URL, got "${raw}"`);
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.search || url.hash) {
+    throw new Error(`PLZBOT_CHECK_API_URL must be an http or https base URL without credentials, query or fragment, got "${raw}"`);
+  }
+  return {
+    baseUrl: url.href.replace(/\/+$/, ""),
+    apiKey: env.PLZBOT_CHECK_API_KEY || null,
+    timeoutMs: envInt(env, "PLZBOT_CHECK_API_TIMEOUT_MS", 2500) || 2500,
+    limitPerMinute: envInt(env, "PLZBOT_CHECK_LIMIT_PER_MINUTE", 10),
+    limitPerHour: envInt(env, "PLZBOT_CHECK_LIMIT_PER_HOUR", 60),
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig {
@@ -93,5 +128,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     storeLimitPerHour: envInt(env, "PLZBOT_STORE_LIMIT_PER_HOUR", 30),
     storeLimitPerDay: envInt(env, "PLZBOT_STORE_LIMIT_PER_DAY", 100),
     storeMaxTableMb: envInt(env, "PLZBOT_STORE_MAX_TABLE_MB", 800),
+    checkApi: parseCheckApi(env),
   };
 }

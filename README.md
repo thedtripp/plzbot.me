@@ -48,6 +48,21 @@ PLZBOT_MODE=http PORT=8080 npm start               # behind a TLS-terminating pr
 docker build -t plzbot . && docker compose up -d   # VM deployment with certbot sidecar
 ```
 
+## Who are you?
+
+`/whoami` shows what the visiting client claims to be (its user agent, and any Web Bot Auth `Signature-Agent`)
+and whether the claim holds up, checked live by the Agent Fingerprints API. It works without JavaScript and
+answers JSON for `?format=json`. Set `PLZBOT_CHECK_API_URL` and `PLZBOT_CHECK_API_KEY` to turn the check on;
+without them the page says the check is unavailable. See `docs/API.md`. Locally:
+
+```sh
+# in agent-fingerprints-api
+API_KEYS=dev-key PORT=18080 go run .
+# here
+PLZBOT_CHECK_API_URL=http://127.0.0.1:18080 PLZBOT_CHECK_API_KEY=dev-key npm run dev
+curl -sk -A "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" "https://127.0.0.1:8443/whoami?format=json"
+```
+
 ## Documentation
 
 - `docs/ARCHITECTURE.md` — stack decisions, request flow, signal availability by environment.

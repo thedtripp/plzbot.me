@@ -15,6 +15,7 @@
       </div>
       <nav class="top-nav">
         <a href="/">Fingerprint</a>
+        <a href="/whoami">Who are you?</a>
         <a href="/behavior">Behavior</a>
         <a href="/docs.html" class="active">How it works</a>
         <a href="/api/v1">API</a>
@@ -116,7 +117,7 @@
 
     <section class="block">
       <h2 id="privacy">Privacy</h2>
-      <p>plzbot.me saves the fingerprints it observes indefinitely. It never records your secrets: cookie values, <code>Authorization</code> credentials, API-key and token headers, and query-string values are replaced with <code>[redacted]</code> before anything is shown or saved. The behavior page analyzes the interaction trace you submit and currently does not store it.</p>
+      <p>plzbot.me saves the fingerprints it observes indefinitely. It never records your secrets: cookie values, <code>Authorization</code> credentials, API-key and token headers, and query-string values are replaced with <code>[redacted]</code> before anything is shown or saved. The behavior page analyzes the interaction trace you submit and currently does not store it. The <a href="/whoami">Who are you?</a> page sends your user agent, address, TLS fingerprint and any Web Bot Auth signature headers to the Agent Fingerprints API to check your claim; it never sends cookies or Authorization headers.</p>
     </section>
 
     <footer class="page-footer">

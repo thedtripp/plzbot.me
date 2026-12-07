@@ -64,6 +64,29 @@ time, `it` `inputType`, `d` scroll position. At most 5,000 events; unknown field
 `likely_automated | likely_human | inconclusive | not_enough_interaction`; each `evidence` item cites the
 `features` ids (documented in `GET /api/v1/signals`) it was computed from. `400` for a malformed trace.
 
+### `GET /whoami` ("Who are you?")
+
+What the client claims to be and whether the claim holds up, for any client: browsers, AI agents, crawlers and
+scripts. Server-rendered HTML that works without JavaScript; JSON with `?format=json` or `Accept: application/json`
+(without `text/html`). The claim is the `User-Agent` (and the `Signature-Agent` of a Web Bot Auth signature). The
+evidence is the client address, the JA4 (TLS mode only) and the signature. Each visit sends them to the Agent
+Fingerprints API (`POST /v1/check`, configured by `PLZBOT_CHECK_API_URL`, see `deploy/README.md`), whose verdict is
+one of `verified | contradicted | inconsistent | consistent | claimed | unknown`. The page explains each verdict and
+what it does not prove.
+
+**JSON response:** `200` with `claim` (`user_agent`, `recognized_agent`, `signature_agent`, `signed`), `evidence`
+(`ip`, `ip_source`, `ip_scope`, `ja4`, and a note when either is limited), `check` and `about`. `check.status` is
+`ok` (with `verdict`, `means`, `does_not_prove`, the API's `explanation`, `checks[]`, the claimed `agent` and
+`operator`, and `dataset_commit`), or `not_configured`, `rate_limited` or `unavailable` (with a `reason`). The page
+always answers `200`: a slow or failing API (timeout `PLZBOT_CHECK_API_TIMEOUT_MS`, default 2.5 s) only makes the
+check unavailable.
+
+**What is sent to the API:** the user agent, the client address, the JA4, and for a signed request
+(`Signature` and `Signature-Input` present) the method, URL and the headers the signature covers. `Cookie`,
+`Authorization`, `Proxy-Authorization` and API-key headers are never sent or shown, even when a signature covers
+them. Checks are limited per visitor (`PLZBOT_CHECK_LIMIT_PER_MINUTE` / `_PER_HOUR`), so reloading the page
+cannot run up the API's usage. The visit is recorded like any other page view.
+
 ### `POST /mcp` (Model Context Protocol)
 
 A public, read-only MCP server (Streamable HTTP, stateless) for AI applications: tools `fingerprint_me` (this
