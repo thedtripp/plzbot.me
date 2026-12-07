@@ -16,6 +16,7 @@ describe("isSecretHeader", () => {
       "Cookie", "set-cookie", "AUTHORIZATION", "Proxy-Authorization", "X-Api-Key", "x-auth-token",
       "X-Amz-Security-Token", "X-Csrf-Token", "X-XSRF-TOKEN", "Private-Token", "X-Session-Id",
       "X-Hub-Signature-256", "Sec-WebSocket-Key", "X-Client-Secret", "X-Goog-Api-Key", "apikey",
+      "X-Shopify-Hmac-Sha256", "X-Hmac", "X-Paypal-Transmission-Sig", "X-Sig",
     ]) {
       expect(isSecretHeader(h), h).toBe(true);
     }
@@ -45,7 +46,9 @@ describe("redactHeaderValue", () => {
 
   it("keeps cookie names and count, never values", () => {
     expect(redactHeaderValue("Cookie", "sid=abc123; theme=dark;csrftoken=xyz")).toBe(`sid=${REDACTED}; theme=${REDACTED}; csrftoken=${REDACTED}`);
-    expect(redactHeaderValue("Cookie", "justavalue")).toBe(`justavalue=${REDACTED}`);
+    // A nameless cookie is sent as its value alone: that value is the secret (review 7).
+    expect(redactHeaderValue("Cookie", "justavalue")).toBe(REDACTED);
+    expect(redactHeaderValue("Cookie", "a=b; 7f3a9c1e-nameless")).toBe(`a=${REDACTED}; ${REDACTED}`);
     expect(redactHeaderValue("Cookie", "we ird name=1")).toBe(REDACTED);
     expect(redactHeaderValue("Set-Cookie", "sid=abc; Path=/; HttpOnly")).toBe(`sid=${REDACTED}`);
   });
@@ -63,12 +66,22 @@ describe("redactHeaderValue", () => {
     expect(redactHeaderValue("Accept", "*/*")).toBe("*/*");
   });
 
+  it("redacts the query of any header whose value is a URL or a path, not only the known URL headers", () => {
+    expect(redactHeaderValue("X-Envoy-Original-Path", "/a?token=abc")).toBe(`/a?token=${REDACTED}`);
+    expect(redactHeaderValue("X-Upload-Url", "https://s.example/o?X-Goog-Signature=abc")).toBe(`https://s.example/o?X-Goog-Signature=${REDACTED}`);
+    expect(redactHeaderValue("Origin", "https://example.com")).toBe("https://example.com");
+    expect(redactHeaderValue("Accept-Language", "en-US,en;q=0.9")).toBe("en-US,en;q=0.9");
+  });
+
   it("is idempotent", () => {
     for (const [h, v] of [
       ["Authorization", "Bearer abc"],
       ["Cookie", "a=1; b=2"],
       ["X-Api-Key", "k"],
       ["Referer", "https://a.example/?code=1#frag"],
+      ["Cookie", "nameless; a=1"],
+      ["Referer", "https://a.example/?7f3a9c1e2b&utm_source=x;t=1#access_token=z"],
+      ["X-Upload-Url", "https://u:p@ss@a.example/?sig=1"],
     ] as const) {
       const once = redactHeaderValue(h, v);
       expect(redactHeaderValue(h, once)).toBe(once);
@@ -89,6 +102,19 @@ describe("redactUrl", () => {
 
   it("redacts user:password in an absolute URL", () => {
     expect(redactUrl("http://user:pass@example.com/x?y=1")).toBe(`http://${REDACTED}@example.com/x?y=${REDACTED}`);
+    // An unencoded "@" in the password: everything up to the last one goes (review 7).
+    expect(redactUrl("https://user:p@ss@example.com/")).toBe(`https://${REDACTED}@example.com/`);
+  });
+
+  it("treats ';' as a separator, and redacts bare tokens and fragment values (review 7)", () => {
+    // A server that splits on ';' would read token=... as its own parameter, not part of utm_source.
+    expect(redactUrl("/?utm_source=x;token=abc")).toBe(`/?utm_source=x;token=${REDACTED}`);
+    // A bare parameter is kept only if it looks like a word; a token passed alone is not.
+    expect(redactUrl("/verify?7f3a9c1e2b4d")).toBe(`/verify?${REDACTED}`);
+    expect(redactUrl("/a?amp&debug")).toBe("/a?amp&debug");
+    // OAuth's implicit flow puts tokens in the fragment; a plain anchor is kept.
+    expect(redactUrl("/cb#access_token=abc&state=x")).toBe(`/cb#access_token=${REDACTED}&state=${REDACTED}`);
+    expect(redactUrl("/docs#section-2")).toBe("/docs#section-2");
   });
 
   it("never throws on malformed input", () => {

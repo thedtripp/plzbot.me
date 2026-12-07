@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Observation } from "../../shared/schema/types.js";
 import { observed, unavailable, notApplicable } from "../../shared/schema/types.js";
-import { redactHeaderValue, redactRawHeaders, redactUrl } from "../privacy/redact.js";
+import { REDACTED, redactHeaderValue, redactRawHeaders, redactUrl } from "../privacy/redact.js";
 
 function classifyCasing(names: string[]): { style: string; titleCase: number; lowerCase: number; other: number } {
   let titleCase = 0;
@@ -139,9 +139,12 @@ export function collectHttp(req: IncomingMessage): Observation[] {
   // and there's no reason to echo it back verbatim.
   const cookieHeader = headerString(req, "cookie");
   if (cookieHeader !== undefined) {
+    // A pair with no "=" is a nameless cookie: browsers send its value alone, so it is not a name.
     const names = cookieHeader
       .split(";")
-      .map((p) => p.split("=")[0]?.trim())
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => (p.includes("=") ? p.split("=")[0]!.trim() : REDACTED))
       .filter((n): n is string => Boolean(n));
     out.push(observed("http.headers.cookie_names", "http", "server", "http_header_names_only", names));
   } else {
