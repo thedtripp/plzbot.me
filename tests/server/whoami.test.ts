@@ -17,6 +17,12 @@ describe("whoami: Agent Fingerprints API config", () => {
       timeoutMs: 900,
       limitPerMinute: 10,
       limitPerHour: 60,
+      globalPerMinute: 20,
+      globalPerDay: 500,
+    });
+    expect(parseCheckApi({ PLZBOT_CHECK_API_URL: "https://api.example", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "0", PLZBOT_CHECK_GLOBAL_PER_DAY: "7" })).toMatchObject({
+      globalPerMinute: 0,
+      globalPerDay: 7,
     });
     expect(parseCheckApi({ PLZBOT_CHECK_API_URL: "http://127.0.0.1:8080" })?.timeoutMs).toBe(2500);
   });

@@ -89,7 +89,7 @@ describe("GET /whoami", () => {
 
   beforeAll(async () => {
     api = await startFakeApi();
-    app = await startApp({ PLZBOT_CHECK_API_URL: api.url + "/", PLZBOT_CHECK_API_KEY: "test-key", PLZBOT_CHECK_API_TIMEOUT_MS: "300", PLZBOT_CHECK_LIMIT_PER_MINUTE: "0", PLZBOT_CHECK_LIMIT_PER_HOUR: "0" });
+    app = await startApp({ PLZBOT_CHECK_API_URL: api.url + "/", PLZBOT_CHECK_API_KEY: "test-key", PLZBOT_CHECK_API_TIMEOUT_MS: "300", PLZBOT_CHECK_LIMIT_PER_MINUTE: "0", PLZBOT_CHECK_LIMIT_PER_HOUR: "0", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "0", PLZBOT_CHECK_GLOBAL_PER_DAY: "0" });
   });
   afterAll(async () => {
     await close(app.server);
@@ -293,5 +293,86 @@ describe("GET /whoami rate limit with IPv4-mapped addresses", () => {
       statuses.push(JSON.parse((await get(app.port, "/whoami?format=json", { "x-client-ip": ip })).body).check.status);
     }
     expect(statuses).toEqual(["ok", "ok", "rate_limited"]);
+  });
+});
+
+describe("GET /whoami global caps (review 7, R-330)", () => {
+  let api: FakeApi;
+  const apps: { server: http.Server; port: number }[] = [];
+  const start = async (env: NodeJS.ProcessEnv) => {
+    const app = await startApp({ PLZBOT_CHECK_API_URL: api.url, PLZBOT_CHECK_LIMIT_PER_MINUTE: "0", PLZBOT_CHECK_LIMIT_PER_HOUR: "0", ...env });
+    apps.push(app);
+    return app;
+  };
+  // Each visitor its own address, so only the global caps can refuse.
+  const check = async (port: number, ip: string, headers: Record<string, string> = {}) =>
+    JSON.parse((await get(port, "/whoami?format=json", { "user-agent": GOOGLEBOT, "x-client-ip": ip, ...headers })).body).check;
+  const MALFORMED = { "signature-input": "garbage", signature: "garbage" };
+
+  beforeAll(async () => {
+    api = await startFakeApi();
+  });
+  afterAll(async () => {
+    for (const app of apps) await close(app.server);
+    await close(api.server);
+  });
+
+  it("stops calling the API past the per-minute cap, for all visitors together, and still serves the page", async () => {
+    api.requests = [];
+    api.respond = () => ({ status: 200, body: apiResult("verified") });
+    const app = await start({ PLZBOT_CLIENT_IP_HEADER: "x-client-ip", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "2", PLZBOT_CHECK_GLOBAL_PER_DAY: "0" });
+    const checks = [];
+    for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.3"]) checks.push(await check(app.port, ip));
+    expect(checks.map((c) => c.status)).toEqual(["ok", "ok", "unavailable"]);
+    expect(checks[2].reason).toContain("busy right now");
+    expect(checks[2].reason).toContain("this minute");
+    expect(api.requests).toHaveLength(2);
+    const html = await get(app.port, "/whoami", { "user-agent": GOOGLEBOT, "x-client-ip": "198.51.100.4" });
+    expect(html.status).toBe(200);
+    expect(html.body).toContain("Check unavailable");
+    expect(html.body).toContain("busy right now");
+    expect(api.requests).toHaveLength(2);
+  });
+
+  it("stops calling the API past the per-day cap", async () => {
+    api.requests = [];
+    api.respond = () => ({ status: 200, body: apiResult("verified") });
+    const app = await start({ PLZBOT_CLIENT_IP_HEADER: "x-client-ip", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "0", PLZBOT_CHECK_GLOBAL_PER_DAY: "2" });
+    const checks = [];
+    for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.3"]) checks.push(await check(app.port, ip));
+    expect(checks.map((c) => c.status)).toEqual(["ok", "ok", "unavailable"]);
+    expect(checks[2].reason).toContain("today");
+    expect(api.requests).toHaveLength(2);
+  });
+
+  it("counts the retry after a malformed signature as a second call", async () => {
+    api.requests = [];
+    api.respond = (body) => (body.signed_request ? { status: 400, body: { error: "invalid signed_request" } } : { status: 200, body: apiResult("claimed") });
+    const app = await start({ PLZBOT_CLIENT_IP_HEADER: "x-client-ip", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "3", PLZBOT_CHECK_GLOBAL_PER_DAY: "0" });
+    expect((await check(app.port, "198.51.100.1", MALFORMED)).status).toBe("ok"); // two calls
+    expect((await check(app.port, "198.51.100.2")).status).toBe("ok"); // the third
+    expect((await check(app.port, "198.51.100.3")).status).toBe("unavailable");
+    expect(api.requests).toHaveLength(3);
+  });
+
+  it("does not retry when the retry would pass the cap", async () => {
+    api.requests = [];
+    api.respond = (body) => (body.signed_request ? { status: 400, body: { error: "invalid signed_request" } } : { status: 200, body: apiResult("claimed") });
+    const app = await start({ PLZBOT_CLIENT_IP_HEADER: "x-client-ip", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "1", PLZBOT_CHECK_GLOBAL_PER_DAY: "0" });
+    const c = await check(app.port, "198.51.100.1", MALFORMED);
+    expect(c.status).toBe("unavailable");
+    expect(c.reason).toContain("busy right now");
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("is on by default: 20 a minute", async () => {
+    api.requests = [];
+    api.respond = () => ({ status: 200, body: apiResult("verified") });
+    const app = await start({ PLZBOT_CLIENT_IP_HEADER: "x-client-ip" });
+    const statuses = [];
+    for (let i = 1; i <= 21; i++) statuses.push((await check(app.port, `198.51.100.${i}`)).status);
+    expect(statuses.filter((s) => s === "ok")).toHaveLength(20);
+    expect(statuses[20]).toBe("unavailable");
+    expect(api.requests).toHaveLength(20);
   });
 });

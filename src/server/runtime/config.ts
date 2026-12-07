@@ -9,10 +9,12 @@ import { REPO_ROOT } from "./paths.js";
 export type ServerMode = "tls" | "http";
 
 export interface TrustedProxyConfig {
-  /** Number of trailing X-Forwarded-For hops that are trusted infrastructure (0 = none). */
+  /** Number of trusted proxies in front of this server (0 = none). Each appends the address it
+   * received from to X-Forwarded-For, so the client is the `hops`-th entry from the right. */
   hops: number;
   /** A single header that the trusted proxy guarantees to set to the real client IP
-   * (e.g. `cf-connecting-ip`, `fly-client-ip`, `true-client-ip`). Takes precedence over XFF. */
+   * (e.g. `cf-connecting-ip`, `fly-client-ip`, `true-client-ip`). Takes precedence over XFF.
+   * If it holds a list, the last entry (the one the proxy wrote) is used. */
   clientIpHeader: string | null;
 }
 
@@ -56,6 +58,10 @@ export interface CheckApiConfig {
   /** Max checks per visitor (IPv4 address / IPv6 /64) per minute and per hour. 0 disables a tier. */
   limitPerMinute: number;
   limitPerHour: number;
+  /** Max API calls from this server, all visitors together, per minute and per day. 0 disables a tier.
+   * Over a cap the page still loads and says the check is busy. A retry (see checkVisitor) counts. */
+  globalPerMinute: number;
+  globalPerDay: number;
 }
 
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -95,6 +101,8 @@ export function parseCheckApi(env: NodeJS.ProcessEnv): CheckApiConfig | null {
     timeoutMs: envInt(env, "PLZBOT_CHECK_API_TIMEOUT_MS", 2500) || 2500,
     limitPerMinute: envInt(env, "PLZBOT_CHECK_LIMIT_PER_MINUTE", 10),
     limitPerHour: envInt(env, "PLZBOT_CHECK_LIMIT_PER_HOUR", 60),
+    globalPerMinute: envInt(env, "PLZBOT_CHECK_GLOBAL_PER_MINUTE", 20),
+    globalPerDay: envInt(env, "PLZBOT_CHECK_GLOBAL_PER_DAY", 500),
   };
 }
 

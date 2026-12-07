@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { loadConfig, parseTrustedProxy } from "../../src/server/runtime/config.js";
+import { clientFromForwardedFor } from "../../src/server/runtime/requestContext.js";
 
 describe("runtime config", () => {
   it("defaults to TLS mode on 127.0.0.1:8443 with no trusted proxy", () => {
@@ -28,5 +29,16 @@ describe("runtime config", () => {
     expect(parseTrustedProxy("2", "CF-Connecting-IP")).toEqual({ hops: 2, clientIpHeader: "cf-connecting-ip" });
     expect(parseTrustedProxy("0", "fly-client-ip")).toEqual({ hops: 0, clientIpHeader: "fly-client-ip" });
     expect(() => parseTrustedProxy("lots", undefined)).toThrow();
+  });
+
+  it("reads the client as the Nth X-Forwarded-For entry from the right, N = trusted proxies", () => {
+    expect(clientFromForwardedFor("74.7.230.29, 203.0.113.50", 1)).toBe("203.0.113.50");
+    expect(clientFromForwardedFor("74.7.230.29, 203.0.113.50, 10.0.0.2", 2)).toBe("203.0.113.50");
+    expect(clientFromForwardedFor(" 203.0.113.50 ", 1)).toBe("203.0.113.50");
+    // Fewer entries than trusted proxies: nothing trustworthy, the caller keeps the TCP peer.
+    expect(clientFromForwardedFor("203.0.113.50", 2)).toBeNull();
+    expect(clientFromForwardedFor(undefined, 1)).toBeNull();
+    expect(clientFromForwardedFor("", 1)).toBeNull();
+    expect(clientFromForwardedFor("203.0.113.50", 0)).toBeNull();
   });
 });

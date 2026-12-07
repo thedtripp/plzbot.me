@@ -37,6 +37,32 @@ function firstHeader(req: IncomingMessage, name: string): string | undefined {
   return v;
 }
 
+function splitList(v: string | undefined): string[] {
+  return (v ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function lastEntry(v: string | undefined): string | undefined {
+  return splitList(v).at(-1);
+}
+
+/**
+ * The client address from X-Forwarded-For, given `hops` trusted proxies in front of this server.
+ * Each proxy appends the address it received the request from, so the last entry was written by
+ * the proxy nearest us, and the `hops`-th entry from the right by the outermost trusted proxy: the
+ * address it saw connecting, the client. Anything to the left of it was written by the client and
+ * is never used. With fewer than `hops` entries the request did not pass through every trusted
+ * proxy (it reached us some other way), so there is no trustworthy entry: returns null and the
+ * caller keeps the TCP peer, the one address nobody can forge.
+ */
+export function clientFromForwardedFor(xff: string | undefined, hops: number): string | null {
+  const chain = splitList(xff);
+  if (hops < 1 || chain.length < hops) return null;
+  return chain[chain.length - hops] ?? null;
+}
+
 export function getRequestContext(req: IncomingMessage, config: RuntimeConfig): RequestContext {
   const meta = getConnectionMeta(req.socket);
   const isTls = isTlsSocket(req);
@@ -59,26 +85,18 @@ export function getRequestContext(req: IncomingMessage, config: RuntimeConfig): 
   let clientIp = tcpPeerIp;
   let clientIpSource = "tcp_peer";
   if (trusted.clientIpHeader) {
-    const v = firstHeader(req, trusted.clientIpHeader)?.trim();
+    // The proxy sets this header. If the client also sent one, Node joins the two with ", " and
+    // the proxy's value is the last one; never take an earlier, client-written value.
+    const v = lastEntry(firstHeader(req, trusted.clientIpHeader));
     if (v) {
       clientIp = v;
       clientIpSource = `trusted_proxy_header:${trusted.clientIpHeader}`;
     }
   } else if (trusted.hops > 0) {
-    const xff = firstHeader(req, "x-forwarded-for");
-    if (xff) {
-      const chain = xff
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      // The last `hops` entries were appended by infrastructure we trust; the entry just
-      // before them is the address that infrastructure saw connecting — i.e. the client.
-      const idx = Math.max(0, chain.length - trusted.hops);
-      const candidate = chain[idx - 1 >= 0 ? idx - 1 : 0];
-      if (candidate) {
-        clientIp = candidate;
-        clientIpSource = `x_forwarded_for:trusted_hops=${trusted.hops}`;
-      }
+    const candidate = clientFromForwardedFor(firstHeader(req, "x-forwarded-for"), trusted.hops);
+    if (candidate) {
+      clientIp = candidate;
+      clientIpSource = `x_forwarded_for:trusted_hops=${trusted.hops}`;
     }
   }
 

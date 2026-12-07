@@ -25,8 +25,8 @@ fingerprint. HTTP mode is the fallback for zero-ops hosting.
 | `PLZBOT_HTTP_PORT` | `0` (off) | TLS mode only: plain-HTTP helper for ACME HTTP-01 challenges + redirect to https. Set `80` in production. |
 | `PLZBOT_TLS_CERT` / `PLZBOT_TLS_KEY` | `certs/dev-*.pem` | PEM paths. Renewed files are hot-reloaded (polled every 60 s). |
 | `PLZBOT_ACME_WEBROOT` | `acme-webroot/` | Directory certbot writes challenge files into. |
-| `PLZBOT_TRUST_PROXY` | unset | `1` / `N` = trust the last N `X-Forwarded-For` hops (and `X-Forwarded-Proto`). Leave unset unless a proxy you control is in front. |
-| `PLZBOT_CLIENT_IP_HEADER` | unset | A header your proxy guarantees to set to the client IP (`cf-connecting-ip`, `fly-client-ip`, `true-client-ip`). Preferred over XFF. |
+| `PLZBOT_TRUST_PROXY` | unset | `N` = the number of trusted proxies in front of the server (`true` = `1`). Each one appends the address it received the request from to `X-Forwarded-For`, so the client is the Nth entry from the right (see [Trusted proxies](#trusted-proxies-plzbot_trust_proxy)). Also trusts `X-Forwarded-Proto`. Leave unset unless a proxy you control is in front. |
+| `PLZBOT_CLIENT_IP_HEADER` | unset | A header your proxy guarantees to set to the client IP (`cf-connecting-ip`, `fly-client-ip`, `true-client-ip`). Preferred over XFF. If it holds a list (the client sent the header too), the last entry is used. |
 | `PLZBOT_PUBLIC_ORIGIN` | unset | `https://your.host` — used for redirects and the text report. |
 | `PLZBOT_IP2ASN_PATH` | unset | Optional path to an iptoasn.com TSV for offline ASN/org lookups (free, no account). |
 | `PLZBOT_DATABASE_URL` (or `DATABASE_URL`) | unset | Postgres connection string. Set = every fingerprint is saved (kept forever); unset = nothing is stored. A secret: keep it in `.env` only. |
@@ -36,6 +36,7 @@ fingerprint. HTTP mode is the fallback for zero-ops hosting.
 | `PLZBOT_CHECK_API_KEY` | unset | Sent as `X-API-Key`. Required by the API unless it runs with `DEV_OPEN=1` (local only). A secret: keep it in `.env` only. |
 | `PLZBOT_CHECK_API_TIMEOUT_MS` | `2500` | Give up on the check after this long; the page then says the check is unavailable. |
 | `PLZBOT_CHECK_LIMIT_PER_MINUTE` / `_PER_HOUR` | `10` / `60` | Max API checks per visitor (IPv4 address or IPv6 /64). Over a limit the page still loads and says the check was skipped. `0` disables a tier. |
+| `PLZBOT_CHECK_GLOBAL_PER_MINUTE` / `_PER_DAY` | `20` / `500` | Max API calls from this server, all visitors together, per minute and per day (a day starts at the first call). The retry after a malformed signature counts as a call. Over a cap the page still loads and says the check is busy right now. `0` disables a tier. In memory: resets when the server restarts. |
 | `PLZBOT_STORE_MAX_TABLE_MB` | `800` | Stop saving visits while the stored data (`visits` + `fingerprint_docs`) is over this size (protects a 1 GB free database). `0` = no cap. |
 
 ## Option A — free VM, full TLS fingerprinting (recommended)
@@ -128,9 +129,35 @@ Build with the included `Dockerfile` (or `npm ci && npm run build && npm start`)
 
 ```
 PLZBOT_MODE=http
-PLZBOT_TRUST_PROXY=1            # the platform's proxy appends one XFF hop
+PLZBOT_TRUST_PROXY=1            # one trusted proxy in front (check yours, below)
 PLZBOT_PUBLIC_ORIGIN=https://<your-app-host>
 ```
+
+### Trusted proxies (`PLZBOT_TRUST_PROXY`)
+
+`N` is the number of proxies in front of the server that you trust. Each proxy appends the
+address it received the request from to `X-Forwarded-For`. Anything before those entries was
+written by the client and can be anything. So the client is the Nth entry from the right:
+
+```
+X-Forwarded-For: 74.7.230.29, 203.0.113.50
+                 ^ the client wrote this     ^ the platform's proxy appended this
+PLZBOT_TRUST_PROXY=1  ->  client 203.0.113.50 (the last entry)
+```
+
+With `N=2` (say a CDN, then the platform's load balancer) and
+`X-Forwarded-For: 74.7.230.29, 198.51.100.4, 10.0.0.2`, the client is `198.51.100.4`.
+If the header has fewer than N entries, the request did not come through all your proxies, so
+no entry is trusted and the client address is the TCP peer.
+
+Set N too low and the client address is one of your proxies (every visitor shares one
+address, so they share the per-visitor limits). Set it too high and a client can choose its
+own address: it is shown as the client, sent to the `/whoami` check (a forged bot address can
+come out "Verified"), and used for the per-visitor limits. Check, don't guess: send a request
+with `X-Forwarded-For: 192.0.2.1`, open `/api/v1/fingerprint`, and count the entries the
+platform added after `192.0.2.1` in `network.x_forwarded_for`. Some platforms add two (Google
+Cloud load balancers append the client and then their own address: there, N=2). If the platform
+sets its own client-address header, prefer `PLZBOT_CLIENT_IP_HEADER`.
 
 - **Render** (free web service): Docker runtime, health check path `/healthz`. Uses `PORT`.
 - **Fly.io**: `fly launch --no-deploy`, set `internal_port = 8080`, env as above plus
