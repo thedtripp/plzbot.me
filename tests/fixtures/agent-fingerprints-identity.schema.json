@@ -1,0 +1,241 @@
+{
+  "$defs": {
+    "date": {
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "type": "string"
+    },
+    "userAgent": {
+      "additionalProperties": true,
+      "properties": {
+        "excludes": {
+          "description": "User agents that match pattern but are not this agent. A user agent matching any entry's pattern is not this agent, whatever pattern says. Use it for clients known to borrow this agent's token. Optional.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "pattern": {
+                "description": "Regex, matched case-insensitively like the entry's pattern. Must be RE2-compatible (no lookarounds or backreferences) so every consumer can use it, and must not match any of the record's own samples.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "description": "What sends user agents matching this pattern and why it is not this agent.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "description": "URL of the evidence, or \"observed\" for traffic measured by this project.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern",
+              "reason",
+              "source"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "last_verified": {
+          "$ref": "#/$defs/date"
+        },
+        "pattern": {
+          "description": "Token-anchored regex; must compile and must match every entry in samples.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "samples": {
+          "description": "Real user-agent strings from the source or from captures. At least one is required so the pattern can be tested.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "source": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "samples",
+        "source",
+        "last_verified"
+      ],
+      "type": "object"
+    }
+  },
+  "about": "Copied unchanged from agent-fingerprints schema/agent.schema.json at commit 13f563ec2e41390414e8d5d21e828d1da8cc6d68: the identity.tls and identity.headers subschemas and the $defs they use. Used by tests/server/harvest.test.ts to check that crawler-harvest output validates. Refresh it when the dataset schema changes.",
+  "headers": {
+    "additionalProperties": true,
+    "properties": {
+      "accept": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "distinctive_headers": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "header_order_notes": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": [
+      "object",
+      "null"
+    ]
+  },
+  "tls": {
+    "additionalProperties": true,
+    "properties": {
+      "capture_status": {
+        "description": "Capture state of the TLS layer, e.g. not-captured or captured.",
+        "type": "string"
+      },
+      "captured_on": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/date"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Date of the capture held in the top-level ja4 and http2_fingerprint (the most recent one)."
+      },
+      "http2_fingerprint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "ja4": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "ja4h": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "observations": {
+        "description": "One entry per client version and runtime measured. The top-level ja4 and http2_fingerprint are the most recent capture; this list keeps the history so a fingerprint is never separated from the version that produced it.",
+        "items": {
+          "properties": {
+            "alpn": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "alternate_ja4": {
+              "description": "Other JA4s seen from the same client in one run (for example on a resumed TLS session).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "captured_on": {
+              "$ref": "#/$defs/date"
+            },
+            "client_version": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "http2_fingerprint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "http_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ja4": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runtime": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user_agent": {
+              "description": "The User-Agent observed in this capture. Kept here when the record claims no user_agents pattern because the client sends the stock User-Agent of the browser it is built on.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "client_version",
+            "ja4",
+            "captured_on"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "other_captures": {
+        "description": "Other JA4 / HTTP/2 fingerprints this agent has presented, kept so a second variant is not lost when a newer capture takes the top-level slot. Newest first.",
+        "items": {
+          "properties": {
+            "captured_on": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/date"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "http2_fingerprint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ja4": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "ja4",
+            "captured_on"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      }
+    },
+    "type": [
+      "object",
+      "null"
+    ]
+  }
+}
