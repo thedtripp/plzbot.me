@@ -130,7 +130,41 @@ tests/
 - No outbound calls to third-party IP-intelligence/geo services in the MVP; the schema reserves
   the field but the collection method is reported as `not_configured` rather than silently
   omitted, per the "never make it look like a signal was never tested" requirement.
-- No credentials, auth secrets, or unrelated PII are ever collected.
+- No credentials, auth secrets, or unrelated PII are ever collected. Secrets that arrive in a
+  visitor's request are redacted at collection time; see "Secrets in visitors' requests" below.
+
+## Secrets in visitors' requests
+
+Code: `src/server/privacy/redact.ts`. A request can carry the visitor's own secrets: session
+cookies, `Authorization` tokens, API keys, and tokens in the query string. plzbot never needs
+them, so the collectors replace them with `[redacted]` before the fingerprint is built. Every
+response, MCP result, stored record and admin export therefore only ever sees the redacted form.
+The store redacts the whole document a second time just before saving, as a guard.
+
+- **Credential headers.** `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and
+  any header whose name says it carries a key, token, secret, password, session or signature
+  (`X-Api-Key`, `X-Auth-Token`, `X-Amz-Security-Token`, `X-Csrf-Token`, ...), in any casing.
+  The header name and its position stay in `http.headers_raw`, so header order still counts.
+  `Authorization` keeps its scheme (`Bearer [redacted]`), because the scheme says something
+  about the client. `Cookie` keeps each cookie's name (`sid=[redacted]; theme=[redacted]`).
+- **Query strings.** In `request.target`, `http.target`, the HTTP/2 `:path` and URL-valued
+  headers such as `Referer`, every query value is replaced, except `utm_*`, `ref` and `source`.
+  Parameter names and the path are kept. `user:password@` in an absolute URL is redacted too.
+- **What is not touched.** Everything else is recorded as before. The fingerprint hash does not
+  change, because every redacted field is one the hash already ignores (`dedupe.ts`).
+- **Data saved before this existed.** Older rows may still hold secrets. A one-off clean-up
+  rewrites them in place: `fingerprint_docs.doc`, `visits.target`, and the old
+  `fingerprints_legacy` table if it exists. It never deletes a row, keeps every hash, and is
+  safe to run twice. It is a dry run unless you add `--apply`. Take a backup first (on Neon, a
+  branch is enough), then, on the VM:
+
+  ```sh
+  docker compose exec plzbot node dist/src/server/tools/redactStored.js          # counts only
+  docker compose exec plzbot node dist/src/server/tools/redactStored.js --apply  # rewrites rows
+  ```
+
+  From a checkout instead: `PLZBOT_DATABASE_URL=... npm run redact-stored -- --apply`. It uses
+  the same `PLZBOT_DATABASE_URL` as the server. It is not run automatically.
 
 ## Stored fingerprints
 
@@ -180,6 +214,8 @@ Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DA
   further visit with the same fingerprint costs about 150 bytes plus indexes. A full browser
   fingerprint is larger because it adds the browser signals, and browsers tend to be distinct, so
   the saving is mostly on bots and scrapers. On the first 131 real records, 57 were distinct.
+- **Visitors' secrets** (cookies, `Authorization`, API keys, query-string tokens) are redacted
+  before saving; see "Secrets in visitors' requests" above. `target` is stored redacted.
 - **Secrets:** the connection string lives only in the environment (`.env` on the VM, which is
   gitignored). It is never logged or returned by an endpoint.
 - **Tests:** the database tests (`storage`, `dedupe`, `ratelimit`, `admin`) run only when

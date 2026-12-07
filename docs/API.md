@@ -137,9 +137,14 @@ for a CORS error.
 - **Reflected data is the requester's own.** Raw headers, TLS handshake fields, etc. returned by
   this API describe the request that asked for them — this is not a service that returns
   information about other users or other requests.
-- **Cookie header handling.** Only cookie *names*, never values, are echoed back (see
-  `src/server/collectors/http.ts`) — there's no fingerprinting value in echoing a session token
-  back to its own owner, so it's simply not done.
+- **Secrets are redacted, in responses and in storage.** Credential header values (`Cookie`,
+  `Authorization`, `X-Api-Key`, `X-Auth-Token` and similar) are replaced with `[redacted]` in
+  `http.headers_raw`; the header name and position stay, `Authorization` keeps its scheme
+  (`Bearer [redacted]`) and `Cookie` keeps cookie names. Query-string values in
+  `request.target`, `http.target`, the HTTP/2 `:path` and `Referer` are redacted too, except
+  `utm_*`, `ref` and `source`. There's no fingerprinting value in a session token, so it is
+  never echoed back or saved. See `src/server/privacy/redact.ts` and "Secrets in visitors'
+  requests" in `docs/ARCHITECTURE.md`.
 - **Untrusted proxy headers.** `X-Forwarded-For`, `Forwarded`, and `X-Real-IP` are parsed and
   shown but never used to override the directly-observed TCP peer address — see
   `src/server/collectors/network.ts` and `docs/ARCHITECTURE.md`.

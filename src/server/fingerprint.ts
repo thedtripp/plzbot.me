@@ -20,6 +20,7 @@ import { runInterpretation } from "./interpret/engine.js";
 import { getConnectionMeta } from "./tls-capture/frontProxy.js";
 import { loadConfig, type RuntimeConfig } from "./runtime/config.js";
 import { getRequestContext } from "./runtime/requestContext.js";
+import { redactUrl } from "./privacy/redact.js";
 
 export interface ClientSubmission {
   navigator?: Observation[];
@@ -64,7 +65,7 @@ async function buildServerHalf(
   const request = {
     method: req.method ?? "",
     httpVersion: req.httpVersion,
-    target: req.url ?? "",
+    target: redactUrl(req.url ?? ""),
     scheme: ctx.scheme,
     receivedAt: new Date().toISOString(),
   };

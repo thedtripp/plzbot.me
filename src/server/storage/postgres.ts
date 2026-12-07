@@ -2,6 +2,7 @@ import pg from "pg";
 import type { Fingerprint } from "../../shared/schema/types.js";
 import type { RuntimeConfig } from "../runtime/config.js";
 import { describeVisit } from "./dedupe.js";
+import { redactFingerprint } from "../privacy/redact.js";
 import { migrateLegacy } from "./legacy.js";
 import { StorageLimiter, limiterKey } from "./rateLimit.js";
 import { INSERT_VISIT, SCHEMA, visitParams } from "./schema.js";
@@ -107,7 +108,9 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
   timers.forEach((t) => t.unref());
 
   return {
-    save(fp, kind) {
+    save(original, kind) {
+      // The collectors already redact secrets; this second pass guards anything added later.
+      const fp = redactFingerprint(original);
       const visit = describeVisit(fp);
       const denied = overCap ? "size" : limiter.check(limiterKey(visit.ip));
       if (denied) {

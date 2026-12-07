@@ -1,6 +1,7 @@
 import type pg from "pg";
 import type { Fingerprint } from "../../shared/schema/types.js";
 import { describeVisit } from "./dedupe.js";
+import { redactFingerprint } from "../privacy/redact.js";
 import { INSERT_VISIT, visitParams } from "./schema.js";
 
 interface LegacyRow {
@@ -39,7 +40,8 @@ export async function migrateLegacy(pool: pg.Pool, log: (msg: string) => void): 
       if (rows.length === 0) break;
       for (const r of rows) {
         try {
-          await pool.query(INSERT_VISIT, visitParams(r.doc, describeVisit(r.doc), r.id, r.seen_at, r.kind, r.ip));
+          const doc = redactFingerprint(r.doc);
+          await pool.query(INSERT_VISIT, visitParams(doc, describeVisit(doc), r.id, r.seen_at, r.kind, r.ip));
           moved++;
         } catch (err) {
           skipped++;

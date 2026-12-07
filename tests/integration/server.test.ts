@@ -203,6 +203,16 @@ describe("GET /api/v1/fingerprint over HTTP/2", () => {
     expect(casing.status).toBe("not_applicable");
   });
 
+  it("redacts credentials and query values in the HTTP/2 :path and headers", async () => {
+    const { body } = await http2GetJson("/api/v1/fingerprint?token=h2-SECRET-1", { authorization: "Bearer h2-SECRET-2", cookie: "sid=h2-SECRET-3" });
+    expect(JSON.stringify(body)).not.toMatch(/h2-SECRET/);
+    const raw = body.server.http.find((o: any) => o.id === "http.headers_raw").raw as string[];
+    const value = (name: string) => raw[raw.indexOf(name) + 1];
+    expect(value(":path")).toBe("/api/v1/fingerprint?token=[redacted]");
+    expect(value("authorization")).toBe("Bearer [redacted]");
+    expect(value("cookie")).toBe("sid=[redacted]");
+  });
+
   it("names TLS code points and reports GREASE / key_share / supported_versions", async () => {
     const { body } = await http2GetJson("/api/v1/fingerprint");
     const tls = (id: string) => body.server.tls.find((o: any) => o.id === id);
