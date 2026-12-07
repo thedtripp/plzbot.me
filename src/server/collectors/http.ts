@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Observation } from "../../shared/schema/types.js";
 import { observed, unavailable, notApplicable } from "../../shared/schema/types.js";
+import { redactHeaderValue, redactRawHeaders, redactUrl } from "../privacy/redact.js";
 
 function classifyCasing(names: string[]): { style: string; titleCase: number; lowerCase: number; other: number } {
   let titleCase = 0;
@@ -24,7 +25,7 @@ function headerString(req: IncomingMessage, name: string): string | undefined {
 function pushHeaderObservation(out: Observation[], id: string, req: IncomingMessage, name: string): void {
   const v = headerString(req, name);
   if (v !== undefined) {
-    out.push(observed(id, "http", "server", "http_header", v));
+    out.push(observed(id, "http", "server", "http_header", redactHeaderValue(name, v)));
   } else {
     out.push(unavailable(id, "http", "server", "http_header"));
   }
@@ -45,10 +46,13 @@ export function collectHttp(req: IncomingMessage): Observation[] {
 
   out.push(observed("http.method", "http", "server", "http_request_line", req.method ?? ""));
   out.push(observed("http.version", "http", "server", "http_request_line", req.httpVersion));
-  out.push(observed("http.target", "http", "server", "http_request_line", req.url ?? ""));
+  // Query-string values are redacted (tokens are often passed that way); see privacy/redact.ts.
+  out.push(observed("http.target", "http", "server", "http_request_line", redactUrl(req.url ?? "")));
 
+  // Every header, in wire order and casing, but with credential values (Cookie, Authorization,
+  // X-Api-Key, ...) replaced by "[redacted]". Names and positions are kept for the fingerprint.
   out.push(
-    observed("http.headers_raw", "http", "server", "http_headers", req.rawHeaders, {
+    observed("http.headers_raw", "http", "server", "http_headers", redactRawHeaders(req.rawHeaders), {
       count: req.rawHeaders.length / 2,
     }),
   );

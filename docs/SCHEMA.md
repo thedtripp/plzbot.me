@@ -130,7 +130,7 @@ interface Fingerprint {
   schemaVersion: "1.1.0";
   fingerprintId: string;        // random, per-request/session — NOT a stable device id
   generatedAt: string;
-  request: RequestSummary;      // raw method/target/httpVersion, kept verbatim for audit
+  request: RequestSummary;      // method/target/httpVersion; target has query values redacted (see below)
   server: {
     network: Observation[];
     tls: Observation[];
@@ -171,6 +171,14 @@ interface Fingerprint {
 - **`fingerprintId` identifies one fingerprint of one request**, not a device or visitor. It is
   the primary key of the stored row, but it is never reused or carried across requests, so the
   schema does not itself provide cross-request tracking.
+- **Visitors' secrets are redacted, never recorded.** `http.headers_raw` keeps every header name
+  in wire order and casing, but credential values become `[redacted]`: `Cookie` keeps only
+  cookie names (`sid=[redacted]`), `Authorization` keeps only its scheme (`Bearer [redacted]`),
+  and `X-Api-Key`, `X-Auth-Token` and similar become `[redacted]`. Query values in
+  `request.target`, `http.target`, the HTTP/2 `:path` and `http.headers.referer` are redacted
+  too, except `utm_*`, `ref` and `source`. The schema version is unchanged: the shapes are the
+  same, only the values are masked. Documents stored before this change can be cleaned with
+  the one-off script described in `docs/ARCHITECTURE.md` ("Secrets in visitors' requests").
 
 ## Extensibility rules for future work
 

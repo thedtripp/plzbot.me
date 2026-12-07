@@ -17,6 +17,7 @@
     "build:server": "tsc -p tsconfig.build.json",
     "certs": "node scripts/gen-dev-certs.mjs",
     "probe": "node scripts/probe.mjs",
+    "redact-stored": "node --import tsx src/server/tools/redactStored.ts",
     "pretest": "node scripts/build-client.mjs",
     "test": "vitest run",
     "test:watch": "vitest",

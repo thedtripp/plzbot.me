@@ -68,7 +68,10 @@ APIs/automation indicators), the combined API, an evidence-based interpretation 
 presents raw/normalized/derived/interpreted data separately with explanations.
 
 Every fingerprint the server builds is saved to Postgres when `PLZBOT_DATABASE_URL` is set (see
-"Stored fingerprints" in `docs/ARCHITECTURE.md`). Deliberately out of scope for this MVP (see the
+"Stored fingerprints" in `docs/ARCHITECTURE.md`). Visitors' secrets are never recorded: cookie
+values, `Authorization` credentials, API-key and token headers, and query-string values are
+replaced with `[redacted]` before anything is returned or saved (see "Secrets in visitors'
+requests" in `docs/ARCHITECTURE.md`, which also explains the one-off clean-up for older rows). Deliberately out of scope for this MVP (see the
 spec this was built against): population-level rarity/uniqueness scoring, and behavioral (mouse/keystroke/scroll)
 fingerprinting — the schema and architecture were designed to accommodate all three later
 without a redesign; see `docs/SCHEMA.md` "Extensibility rules."
