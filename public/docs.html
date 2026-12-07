@@ -15,6 +15,7 @@
       </div>
       <nav class="top-nav">
         <a href="/">Fingerprint</a>
+        <a href="/whoami">Who are you?</a>
         <a href="/behavior">Behavior</a>
         <a href="/docs.html" class="active">How it works</a>
         <a href="/api/v1">API</a>
@@ -116,7 +117,7 @@
 
     <section class="block">
       <h2 id="privacy">Privacy</h2>
-      <p>plzbot.me saves the fingerprints it observes indefinitely. The behavior page analyzes the interaction trace you submit and currently does not store it.</p>
+      <p>plzbot.me saves the fingerprints it observes indefinitely. The behavior page analyzes the interaction trace you submit and currently does not store it. The <a href="/whoami">Who are you?</a> page sends your user agent, address, TLS fingerprint and any Web Bot Auth signature headers to the Agent Fingerprints API to check your claim; it never sends cookies or Authorization headers.</p>
       <p>If this deployment has Google reCAPTCHA turned on, the behavior page loads Google's script as soon as it opens. Google then receives information about your browser and how you interact with the page, under <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's privacy policy</a>, and on Submit this site sends the resulting token, your IP address and your User-Agent to Google to get a score. The score is shown beside, and never changes, the behavior verdict. With reCAPTCHA off, nothing is sent to Google.</p>
     </section>
 

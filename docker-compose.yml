@@ -37,6 +37,12 @@ services:
       PLZBOT_RECAPTCHA_API_KEY: ${PLZBOT_RECAPTCHA_API_KEY:-}
       PLZBOT_RECAPTCHA_MONTHLY_CAP: ${PLZBOT_RECAPTCHA_MONTHLY_CAP:-8000}
       PLZBOT_RECAPTCHA_EXEMPT_IPS: ${PLZBOT_RECAPTCHA_EXEMPT_IPS:-}
+      # Agent Fingerprints API for the "Who are you?" page (/whoami). Unset = the page says the check is unavailable. Key in .env only.
+      PLZBOT_CHECK_API_URL: ${PLZBOT_CHECK_API_URL:-}
+      PLZBOT_CHECK_API_KEY: ${PLZBOT_CHECK_API_KEY:-}
+      PLZBOT_CHECK_API_TIMEOUT_MS: ${PLZBOT_CHECK_API_TIMEOUT_MS:-2500}
+      PLZBOT_CHECK_LIMIT_PER_MINUTE: ${PLZBOT_CHECK_LIMIT_PER_MINUTE:-10}
+      PLZBOT_CHECK_LIMIT_PER_HOUR: ${PLZBOT_CHECK_LIMIT_PER_HOUR:-60}
     volumes:
       - letsencrypt:/etc/letsencrypt:ro
       - acme-webroot:/acme-webroot:ro

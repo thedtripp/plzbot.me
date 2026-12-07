@@ -35,6 +35,10 @@ fingerprint. HTTP mode is the fallback for zero-ops hosting.
 | `PLZBOT_RECAPTCHA_MONTHLY_CAP` | `8000` | Stop calling Google after this many assessments per UTC month (in memory: a restart resets it). `0` = no cap. |
 | `PLZBOT_RECAPTCHA_EXEMPT_IPS` | unset | Comma-separated addresses exempt from the per-visitor limits (5/min, 40/day). IPv6 matches by /64. |
 | `PLZBOT_STORE_LIMIT_PER_MINUTE` / `_PER_HOUR` / `_PER_DAY` | `10` / `30` / `100` | Max fingerprints **saved** per visitor (IPv4 address or IPv6 /64) in each window; visitors still get their response. Over a limit the record is counted, not stored (shown on the admin page). `0` disables a tier. |
+| `PLZBOT_CHECK_API_URL` | unset | Base URL of the Agent Fingerprints API (e.g. `https://api.example`), used by the "Who are you?" page (`/whoami`) to check each visitor's claim with `POST /v1/check`. Unset = the page still works and says the check is unavailable. Use https outside local development. |
+| `PLZBOT_CHECK_API_KEY` | unset | Sent as `X-API-Key`. Required by the API unless it runs with `DEV_OPEN=1` (local only). A secret: keep it in `.env` only. |
+| `PLZBOT_CHECK_API_TIMEOUT_MS` | `2500` | Give up on the check after this long; the page then says the check is unavailable. |
+| `PLZBOT_CHECK_LIMIT_PER_MINUTE` / `_PER_HOUR` | `10` / `60` | Max API checks per visitor (IPv4 address or IPv6 /64). Over a limit the page still loads and says the check was skipped. `0` disables a tier. |
 | `PLZBOT_STORE_MAX_TABLE_MB` | `800` | Stop saving visits while the stored data (`visits` + `fingerprint_docs`) is over this size (protects a 1 GB free database). `0` = no cap. |
 
 ## Option A — free VM, full TLS fingerprinting (recommended)

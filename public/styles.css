@@ -340,3 +340,16 @@ footer.page-footer a { color: var(--text-dim); }
 .evidence-item p { margin: 0.2rem 0; color: var(--text-dim); }
 .feature-table { border-collapse: collapse; font-family: var(--mono); font-size: 0.82rem; }
 .feature-table td { padding: 0.15rem 1rem 0.15rem 0; border-bottom: 1px solid var(--border); }
+
+/* "Who are you?" page (/whoami): server-rendered, no script. */
+.verdict-badge.good { background: var(--good-bg); color: var(--good); }
+.verdict-badge.bad { background: var(--bad-bg); color: var(--bad); }
+.verdict-badge.warn { background: var(--warn-bg); color: var(--warn); }
+.faint { color: var(--text-faint); }
+table.kv-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+table.kv-table th, table.kv-table td { text-align: left; vertical-align: top; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
+table.kv-table th { width: 26%; font-weight: 600; color: var(--text-dim); }
+table.kv-table td { overflow-wrap: anywhere; }
+table.kv-table .note { display: block; color: var(--text-dim); font-size: 0.82rem; margin-top: 0.2rem; }
+table.checks-table td { overflow-wrap: anywhere; vertical-align: top; }
+table.checks-table ul.methods { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.82rem; color: var(--text-dim); }

@@ -7,7 +7,9 @@ import type { Fingerprint, Observation } from "../../shared/schema/types.js";
  *
  * The hash covers the things that identify a CLIENT: its TLS fingerprint (JA4 plus the negotiated
  * protocol/cipher/ALPN), the HTTP headers it sends and their order, its HTTP/2 settings, Client
- * Hints, and every browser-collected signal. It deliberately ignores values that change on every
+ * Hints, every browser-collected signal, and — for MCP initialize captures — the declared handshake
+ * identity (client name/version, protocol version, capability keys), so a handshake can never
+ * dedupe into a plain web fingerprint of the same stack and be lost. It deliberately ignores values that change on every
  * request without saying anything about the client: ids, timestamps, the client IP and port, the
  * Host header and SNI (chosen by the visitor), the request path, the Referer, the HTTP/2 stream
  * number, and the raw ClientHello bytes (they contain random data). Those go in the visit row.
@@ -16,7 +18,7 @@ import type { Fingerprint, Observation } from "../../shared/schema/types.js";
  * loose would merge genuinely different clients, so only a short, explicit list is ignored, and
  * every browser-collected signal counts. Bump HASH_VERSION if the definition ever changes.
  */
-const HASH_VERSION = 1;
+const HASH_VERSION = 2;
 
 /** Server-side observations that vary per request and so are not part of the fingerprint. */
 const PER_REQUEST = new Set(["http.headers.host", "http.headers.referer", "http.target", "http.headers_raw", "http2.stream_id"]);
@@ -49,6 +51,8 @@ export function fingerprintHash(fp: Fingerprint): string {
     http: pick(fp.server.http, (o) => !PER_REQUEST.has(o.id)),
     http2: pick(fp.server.http2, (o) => !PER_REQUEST.has(o.id)),
     clientHints: pick(fp.server.clientHints, () => true),
+    // `?.` because documents stored before schema 1.1.0 have no mcp group at all.
+    mcp: pick(fp.server.mcp, () => true),
     client: pick(clientObs, () => true),
   };
   return crypto.createHash("sha256").update(JSON.stringify(canonical(parts))).digest("hex");

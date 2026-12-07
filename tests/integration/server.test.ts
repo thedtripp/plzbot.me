@@ -124,7 +124,7 @@ describe("GET /api/v1/fingerprint over HTTP/1.1 (curl-like client)", () => {
   it("returns a server-only fingerprint with client: null", async () => {
     const { status, body } = await httpsGetJson("/api/v1/fingerprint", { "user-agent": "curl/8.4.0" });
     expect(status).toBe(200);
-    expect(body.schemaVersion).toBe("1.0.0");
+    expect(body.schemaVersion).toBe("1.1.0");
     expect(body.client).toBeNull();
     expect(body.request.httpVersion).toBe("1.1");
 
@@ -162,6 +162,16 @@ describe("GET /api/v1/fingerprint over HTTP/1.1 (curl-like client)", () => {
     expect(order.status).toBe("observed");
     expect(Array.isArray(order.raw)).toBe(true);
     expect(order.raw.length).toBeGreaterThan(0);
+  });
+});
+
+describe("GET /whoami over TLS", () => {
+  it("reads the JA4 from the captured handshake for the identity check", async () => {
+    const { status, body } = await httpsGetJson("/whoami?format=json", { "user-agent": "curl/8.5.0" });
+    expect(status).toBe(200);
+    expect(body.evidence.ja4).toMatch(/^t\d{2}[di]\d{2}\d{2}\w{2}_[0-9a-f]{12}_[0-9a-f]{12}$/);
+    expect(body.evidence.ip).toBe("127.0.0.1");
+    expect(body.claim.recognized_agent.name).toBe("curl");
   });
 });
 
