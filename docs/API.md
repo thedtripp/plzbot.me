@@ -85,7 +85,9 @@ check unavailable.
 (`Signature` and `Signature-Input` present) the method, URL and the headers the signature covers. `Cookie`,
 `Authorization`, `Proxy-Authorization` and API-key headers are never sent or shown, even when a signature covers
 them. Checks are limited per visitor (`PLZBOT_CHECK_LIMIT_PER_MINUTE` / `_PER_HOUR`), so reloading the page
-cannot run up the API's usage. The visit is recorded like any other page view.
+cannot run up the API's usage, and for all visitors together (`PLZBOT_CHECK_GLOBAL_PER_MINUTE` / `_PER_DAY`,
+20 and 500 by default), so many addresses cannot either. Past a global cap the page still loads and says the
+check is busy right now (`"status": "unavailable"`); no API call is made. The visit is recorded like any other page view.
 
 ### `POST /mcp` (Model Context Protocol)
 

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RuntimeConfig } from "../runtime/config.js";
-import { checkVisitor, createCheckLimiter, readVisitor, type CheckOutcome, type Verdict, type Visitor } from "./check.js";
+import { checkVisitor, createCheckLimiter, createGlobalCheckLimiter, readVisitor, type CheckOutcome, type Verdict, type Visitor } from "./check.js";
 
 /**
  * GET /whoami: "Who are you?" One server-rendered page that works without JavaScript, for
@@ -255,11 +255,12 @@ const CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'non
 
 export function whoamiRoute(config: RuntimeConfig): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const limiter = createCheckLimiter(config.checkApi);
+  const global = createGlobalCheckLimiter(config.checkApi);
   return async (req, res) => {
     // Read everything first: the connection's TLS metadata goes away if the client closes early.
     const visitor = readVisitor(req, config);
     const json = wantsJson(req);
-    const outcome = await checkVisitor(visitor, config.checkApi, limiter);
+    const outcome = await checkVisitor(visitor, config.checkApi, limiter, global);
     res.statusCode = 200;
     res.setHeader("cache-control", "no-store");
     res.setHeader("vary", "Accept, Accept-CH");

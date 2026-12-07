@@ -43,7 +43,9 @@ TLS, full ClientHello capture. `PLZBOT_MODE=http` starts a plain `http.createSer
 for platforms that terminate TLS upstream: the TLS category is reported per-signal as
 `unavailable` with `collectionMethod: "tls_terminated_upstream"`, and the client address comes
 from `X-Forwarded-For` / a platform header **only** when `PLZBOT_TRUST_PROXY` /
-`PLZBOT_CLIENT_IP_HEADER` say to (`network.client_ip` carries its provenance in
+`PLZBOT_CLIENT_IP_HEADER` say to (with `PLZBOT_TRUST_PROXY=N`, N trusted proxies each
+append an entry, so the client is the Nth `X-Forwarded-For` entry from the right; with fewer
+entries, the TCP peer; `network.client_ip` carries its provenance in
 `collectionMethod`; `network.remote_ip` is always the real TCP peer). TLS mode can also run a
 plain-HTTP helper (`PLZBOT_HTTP_PORT`) that serves ACME HTTP-01 challenges from a webroot and
 redirects everything else to https, and it hot-reloads renewed certificate files. See

@@ -12,7 +12,7 @@ import { isSecretHeader } from "../privacy/redact.js";
  * the Signature-Agent of a Web Bot Auth signature), and whether the Agent Fingerprints API finds
  * that claim holds up (POST /v1/check, verdicts documented in that repo's docs/VERDICTS.md).
  *
- * The check is best-effort. It has a short timeout, is rate limited per visitor, and any failure
+ * The check is best-effort. It has a short timeout, is rate limited per visitor and for the whole server, and any failure
  * becomes "check unavailable" on the page. It runs only for /whoami, never in the capture pipeline.
  */
 
@@ -228,8 +228,28 @@ export function createCheckLimiter(api: CheckApiConfig | null): StorageLimiter {
   ]);
 }
 
-/** Never throws. Any failure is a `status` the page explains. */
-export async function checkVisitor(visitor: Visitor, api: CheckApiConfig | null, limiter: StorageLimiter): Promise<CheckOutcome> {
+/** One limit on API calls for all visitors together, so many addresses cannot run up the bill either. */
+export function createGlobalCheckLimiter(api: CheckApiConfig | null): StorageLimiter {
+  return new StorageLimiter([
+    { name: "minute", windowMs: 60_000, max: api?.globalPerMinute ?? 0 },
+    { name: "day", windowMs: 86_400_000, max: api?.globalPerDay ?? 0 },
+  ]);
+}
+
+const GLOBAL_KEY = "all-visitors";
+
+function busy(tier: string): CheckOutcome {
+  const when = tier === "day" ? "today" : "this minute";
+  return { status: "unavailable", reason: `The check is busy right now: this server has used all its checks for ${when}, so this one was skipped. Try again later.` };
+}
+
+/** Never throws. Any failure is a `status` the page explains. Every API call, the retry included, counts against `global`. */
+export async function checkVisitor(
+  visitor: Visitor,
+  api: CheckApiConfig | null,
+  limiter: StorageLimiter,
+  global: StorageLimiter,
+): Promise<CheckOutcome> {
   if (!api) return { status: "not_configured", reason: "This server is not connected to the Agent Fingerprints API, so the claim was not checked." };
   if (limiter.check(limiterKey(visitor.ip))) {
     return { status: "rate_limited", reason: "Too many checks from your address recently, so this one was skipped. Try again in a minute." };
@@ -242,14 +262,21 @@ export async function checkVisitor(visitor: Visitor, api: CheckApiConfig | null,
   if (visitor.signedRequest) query.signed_request = visitor.signedRequest;
   if (Object.keys(query).length === 0) return { status: "unavailable", reason: "There was nothing to check: no user agent, address or TLS fingerprint." };
 
+  const over = global.check(GLOBAL_KEY);
+  if (over) return busy(over);
   const signal = AbortSignal.timeout(api.timeoutMs);
   let res = await post(api, query, signal);
   let note: string | undefined;
   // The API rejects a malformed signed request with 400. Check the rest of the request instead.
+  // The retry is a second API call, so it needs room under the global caps too.
   if ("status" in res && res.status === 400 && query.signed_request) {
     delete query.signed_request;
     note = "The API could not read the request's signature, so it was checked without it.";
-    res = Object.keys(query).length ? await post(api, query, signal) : res;
+    if (Object.keys(query).length) {
+      const overOnRetry = global.check(GLOBAL_KEY);
+      if (overOnRetry) return busy(overOnRetry);
+      res = await post(api, query, signal);
+    }
   }
   if ("error" in res) return { status: "unavailable", reason: res.error };
   if (res.status === 401 || res.status === 403) return { status: "unavailable", reason: "The check was refused: this server's API key is missing or wrong." };
