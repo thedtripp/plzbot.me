@@ -272,3 +272,26 @@ describe("GET /whoami rate limit", () => {
     expect(api.requests).toHaveLength(2);
   });
 });
+
+describe("GET /whoami rate limit with IPv4-mapped addresses", () => {
+  let api: FakeApi;
+  let app: { server: http.Server; port: number };
+  beforeAll(async () => {
+    api = await startFakeApi();
+    api.respond = () => ({ status: 200, body: apiResult("verified") });
+    // A proxy that reports IPv4 clients in their IPv4-mapped form, as a dual-stack listener does.
+    app = await startApp({ PLZBOT_CHECK_API_URL: api.url, PLZBOT_CHECK_LIMIT_PER_MINUTE: "1", PLZBOT_CLIENT_IP_HEADER: "x-client-ip" });
+  });
+  afterAll(async () => {
+    await close(app.server);
+    await close(api.server);
+  });
+
+  it("limits each IPv4 visitor on its own, not all of them together (review 7)", async () => {
+    const statuses = [];
+    for (const ip of ["::ffff:198.51.100.1", "::ffff:203.0.113.2", "::ffff:198.51.100.1"]) {
+      statuses.push(JSON.parse((await get(app.port, "/whoami?format=json", { "x-client-ip": ip })).body).check.status);
+    }
+    expect(statuses).toEqual(["ok", "ok", "rate_limited"]);
+  });
+});

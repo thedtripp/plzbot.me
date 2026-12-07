@@ -16,6 +16,12 @@ describe("limiterKey", () => {
     expect(limiterKey("::1")).toBe("0:0:0:0::/64");
     expect(limiterKey(null)).toBe("unknown");
   });
+
+  it("keys an IPv4-mapped address by its IPv4 address, not one shared /64 (review 7)", () => {
+    expect(limiterKey("::ffff:198.51.100.1")).toBe("198.51.100.1");
+    expect(limiterKey("::FFFF:203.0.113.2")).toBe("203.0.113.2");
+    expect(limiterKey("::ffff:198.51.100.1")).not.toBe(limiterKey("::ffff:203.0.113.2"));
+  });
 });
 
 describe("StorageLimiter", () => {

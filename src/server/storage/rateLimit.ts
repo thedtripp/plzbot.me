@@ -14,9 +14,13 @@ export interface Tier {
 }
 
 /** One key per visitor: the IPv4 address, or the /64 prefix for IPv6 (a single host can rotate
- * through the addresses inside its /64, so per-address limits would be trivially bypassed). */
+ * through the addresses inside its /64, so per-address limits would be trivially bypassed).
+ * An IPv4-mapped address (::ffff:203.0.113.9, as a dual-stack listener or some proxies report
+ * IPv4 clients) is keyed by its IPv4 address: as a /64 every IPv4 client would share one key. */
 export function limiterKey(ip: string | null): string {
   if (!ip) return "unknown";
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (mapped) return mapped[1]!;
   if (!ip.includes(":")) return ip;
   const [head = "", tail = ""] = ip.split("::");
   const h = head ? head.split(":") : [];
