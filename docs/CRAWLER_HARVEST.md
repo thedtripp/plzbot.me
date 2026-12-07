@@ -21,7 +21,11 @@ captures in the dataset's format, ready for a dataset pull request.
    - With `PLZBOT_CHECK_API_URL` set (and `PLZBOT_CHECK_API_KEY`), it asks the Agent Fingerprints
      API (`POST /v1/check` with the user agent, address, JA4 and the time of the latest visit).
      Only a `verified` verdict counts. The API checks the IP feed as it was at that time, then
-     reverse DNS.
+     reverse DNS. The API is a private Cloud Run service, so for a `*.run.app` URL the tool also
+     sends a Google ID token from the VM's metadata server, as `/whoami` does
+     (`PLZBOT_CHECK_API_ID_TOKEN`, see `deploy/README.md`). If it cannot get one, no claim is
+     verified (`api_id_token_unavailable`). A failed attempt is remembered for a minute, so the run
+     fails fast instead of waiting on the metadata server for every claim.
    - Otherwise it checks here: the agent's IP feed snapshots from a local dataset checkout
      (`--dataset`; the address must be in every snapshot the dataset holds), then
      forward-confirmed reverse DNS (the PTR name must be under the operator's documented domain
@@ -92,8 +96,10 @@ npm run harvest-crawlers -- --out ~/Downloads/crawler-harvest-$(date +%F) --data
 unset PLZBOT_DATABASE_URL
 ```
 
-To use the API from the laptop instead of local checks, also set `PLZBOT_CHECK_API_URL` and
-`PLZBOT_CHECK_API_KEY` (the same values as on the VM) and drop `--dataset`.
+The API cannot be used from the laptop: it is private, and the ID token comes from the VM's
+metadata server. To use the API instead of local checks, run the tool inside the plzbot container
+on the VM, where `PLZBOT_CHECK_API_URL` and `PLZBOT_CHECK_API_KEY` are already set, and drop
+`--dataset`.
 
 Options:
 

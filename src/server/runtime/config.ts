@@ -62,6 +62,37 @@ export interface CheckApiConfig {
    * Over a cap the page still loads and says the check is busy. A retry (see checkVisitor) counts. */
   globalPerMinute: number;
   globalPerDay: number;
+  /** "metadata": also send a Google ID token (Authorization: Bearer) from the cloud VM's metadata server, for an API
+   * on a private Cloud Run service. "off": send only the API key. */
+  idToken: "metadata" | "off";
+  /** Metadata server base URLs, tried in order until one answers (the hostname may not resolve inside a container). */
+  metadataUrls: string[];
+}
+
+/** Google's metadata server, by name and by address. */
+export const DEFAULT_METADATA_URLS = ["http://metadata.google.internal", "http://169.254.169.254"];
+
+/** PLZBOT_CHECK_API_ID_TOKEN: metadata, off, or auto (the default: metadata for a Cloud Run URL, *.run.app, else off). */
+export function parseIdTokenMode(raw: string | undefined, apiUrl: URL): "metadata" | "off" {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "metadata" || v === "off") return v;
+  if (v === "" || v === "auto") return apiUrl.hostname.endsWith(".run.app") ? "metadata" : "off";
+  throw new Error(`PLZBOT_CHECK_API_ID_TOKEN must be "auto", "metadata" or "off", got "${raw}"`);
+}
+
+function parseMetadataUrl(raw: string | undefined): string[] {
+  const v = raw?.trim();
+  if (!v) return DEFAULT_METADATA_URLS;
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    throw new Error(`PLZBOT_CHECK_API_METADATA_URL must be an http URL, got "${raw}"`);
+  }
+  if (url.protocol !== "http:" || url.username || url.password || url.search || url.hash) {
+    throw new Error(`PLZBOT_CHECK_API_METADATA_URL must be a plain http base URL, got "${raw}"`);
+  }
+  return [url.href.replace(/\/+$/, "")];
 }
 
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -103,6 +134,8 @@ export function parseCheckApi(env: NodeJS.ProcessEnv): CheckApiConfig | null {
     limitPerHour: envInt(env, "PLZBOT_CHECK_LIMIT_PER_HOUR", 60),
     globalPerMinute: envInt(env, "PLZBOT_CHECK_GLOBAL_PER_MINUTE", 20),
     globalPerDay: envInt(env, "PLZBOT_CHECK_GLOBAL_PER_DAY", 500),
+    idToken: parseIdTokenMode(env.PLZBOT_CHECK_API_ID_TOKEN, url),
+    metadataUrls: parseMetadataUrl(env.PLZBOT_CHECK_API_METADATA_URL),
   };
 }
 

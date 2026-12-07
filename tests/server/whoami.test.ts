@@ -19,6 +19,8 @@ describe("whoami: Agent Fingerprints API config", () => {
       limitPerHour: 60,
       globalPerMinute: 20,
       globalPerDay: 500,
+      idToken: "off",
+      metadataUrls: ["http://metadata.google.internal", "http://169.254.169.254"],
     });
     expect(parseCheckApi({ PLZBOT_CHECK_API_URL: "https://api.example", PLZBOT_CHECK_GLOBAL_PER_MINUTE: "0", PLZBOT_CHECK_GLOBAL_PER_DAY: "7" })).toMatchObject({
       globalPerMinute: 0,

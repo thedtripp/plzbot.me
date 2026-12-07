@@ -34,6 +34,8 @@ fingerprint. HTTP mode is the fallback for zero-ops hosting.
 | `PLZBOT_STORE_LIMIT_PER_MINUTE` / `_PER_HOUR` / `_PER_DAY` | `10` / `30` / `100` | Max fingerprints **saved** per visitor (IPv4 address or IPv6 /64) in each window; visitors still get their response. Over a limit the record is counted, not stored (shown on the admin page). `0` disables a tier. |
 | `PLZBOT_CHECK_API_URL` | unset | Base URL of the Agent Fingerprints API (e.g. `https://api.example`), used by the "Who are you?" page (`/whoami`) to check each visitor's claim with `POST /v1/check`. Unset = the page still works and says the check is unavailable. Use https outside local development. |
 | `PLZBOT_CHECK_API_KEY` | unset | Sent as `X-API-Key`. Required by the API unless it runs with `DEV_OPEN=1` (local only). A secret: keep it in `.env` only. |
+| `PLZBOT_CHECK_API_ID_TOKEN` | `auto` | `metadata`: also send `Authorization: Bearer <Google ID token>`, fetched from the Google Cloud VM's metadata server for the API's origin, cached and renewed before its hour runs out. Needed when the API is a private Cloud Run service (see "Connecting `/whoami` to the private API" below). `off`: send only the key. `auto`: `metadata` for a `*.run.app` URL, else `off`. If no token can be had, the page says the check is unavailable, and plzbot does not ask the metadata server again for a minute (each request waits at most 1 s per metadata address, apart from the API's own timeout); the token is never logged or shown. |
+| `PLZBOT_CHECK_API_METADATA_URL` | unset | Metadata server to ask for the token. Unset = `http://metadata.google.internal`, then `http://169.254.169.254` if the name does not resolve inside the container. For tests. |
 | `PLZBOT_CHECK_API_TIMEOUT_MS` | `2500` | Give up on the check after this long; the page then says the check is unavailable. |
 | `PLZBOT_CHECK_LIMIT_PER_MINUTE` / `_PER_HOUR` | `10` / `60` | Max API checks per visitor (IPv4 address or IPv6 /64). Over a limit the page still loads and says the check was skipped. `0` disables a tier. |
 | `PLZBOT_CHECK_GLOBAL_PER_MINUTE` / `_PER_DAY` | `20` / `500` | Max API calls from this server, all visitors together, per minute and per day (a day starts at the first call). The retry after a malformed signature counts as a call. Over a cap the page still loads and says the check is busy right now. `0` disables a tier. In memory: resets when the server restarts. |
@@ -175,6 +177,24 @@ Download the public-domain table from iptoasn.com (~40 MB) and point the app at 
 mkdir -p data && curl -L https://iptoasn.com/data/ip2asn-combined.tsv.gz | gunzip > data/ip2asn-combined.tsv
 echo PLZBOT_IP2ASN_PATH=/data/ip2asn-combined.tsv >> .env && docker compose up -d
 ```
+
+### Connecting `/whoami` to the private API
+
+The Agent Fingerprints API runs as a private Cloud Run service. Google refuses a call with 403
+unless it carries a Google ID token from an account with `roles/run.invoker` on the service, and
+the API itself also needs an `X-API-Key`. plzbot gets the ID token from the VM's metadata server,
+as the VM's service account (`PLZBOT_CHECK_API_ID_TOKEN`, on by default for `*.run.app` URLs).
+
+Setting this up takes four steps, all outside this repository: make sure the VM has a service
+account that can get ID tokens from the metadata server; grant that account `roles/run.invoker`
+on the API's Cloud Run service; give plzbot its own API key (added to the API's key secret, then
+loaded by a redeploy of the API); and put `PLZBOT_CHECK_API_URL`, `PLZBOT_CHECK_API_KEY` and
+`PLZBOT_CHECK_API_ID_TOKEN=metadata` in the VM's `.env`, then `docker compose up -d`. The exact
+commands for this deployment are kept with the API, not in this public repository, because they
+name its project and service.
+
+**Turning it off:** set `PLZBOT_CHECK_API_URL=` (empty) in the VM's `.env` and run
+`docker compose up -d`; the page then says the check is not connected.
 
 ## Option B — PaaS, HTTP mode (no TLS fingerprint)
 

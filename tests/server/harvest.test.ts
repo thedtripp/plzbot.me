@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { parseCheckApi } from "../../src/server/runtime/config.js";
 import { CRAWLERS } from "../../src/server/harvest/crawlers.js";
 import { ClaimMatcher } from "../../src/server/harvest/claims.js";
 import { FeedSnapshots, parsePrefix, prefixContains, rulesFromRecords } from "../../src/server/harvest/dataset.js";
@@ -125,7 +128,7 @@ describe("local verification", () => {
 
 describe("Agent Fingerprints API verification", () => {
   const gptbot = CRAWLERS.find((r) => r.id === "openai-gptbot")!;
-  const api = { baseUrl: "http://127.0.0.1:1", apiKey: "k", timeoutMs: 1000, limitPerMinute: 0, limitPerHour: 0, globalPerMinute: 0, globalPerDay: 0 };
+  const api = { baseUrl: "http://127.0.0.1:1", apiKey: "k", timeoutMs: 1000, limitPerMinute: 0, limitPerHour: 0, globalPerMinute: 0, globalPerDay: 0, idToken: "off" as const, metadataUrls: [] };
 
   function fakeFetch(calls: any[]): typeof fetch {
     return (async (_url: string, init: RequestInit) => {
@@ -153,6 +156,64 @@ describe("Agent Fingerprints API verification", () => {
     expect(v.datasetCommit).toBe("abc123");
     expect(calls[0].body).toEqual({ ua: GPTBOT_UA, ip: IP.gptbot, ja4: JA4.gptbot, time: "2026-11-10T00:00:00.000Z" });
     expect(calls[0].headers["x-api-key"]).toBe("k");
+  });
+
+  it("sends a Google ID token with the key when one is configured, and never verifies without one", async () => {
+    const calls: any[] = [];
+    const tokens = { get: async () => "header.payload.sig" };
+    expect(await new ApiVerifier(api, fakeFetch(calls), tokens).verify(gptbot, IP.gptbot, GPTBOT_UA, null, "2026-11-10T00:00:00.000Z")).toMatchObject({ verified: true });
+    expect(calls[0].headers.authorization).toBe("Bearer header.payload.sig");
+    expect(calls[0].headers["x-api-key"]).toBe("k");
+    expect(new ApiVerifier(api, fakeFetch([])) as any).toHaveProperty("idTokens", null); // off: no token
+
+    const noToken = { get: async () => { throw new Error("metadata server down"); } };
+    const unused: any[] = [];
+    expect(await new ApiVerifier(api, fakeFetch(unused), noToken).verify(gptbot, IP.gptbot, GPTBOT_UA, null, "2026-11-10T00:00:00.000Z")).toMatchObject({ verified: false, reason: "api_id_token_unavailable" });
+    expect(unused).toHaveLength(0);
+    const forbidden = (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch;
+    expect(await new ApiVerifier(api, forbidden, tokens).verify(gptbot, IP.gptbot, GPTBOT_UA, null, "2026-11-10T00:00:00.000Z")).toMatchObject({ verified: false, reason: "api_access_refused" });
+  });
+
+  it("asks the metadata server for a token for a Cloud Run URL", async () => {
+    let seen: { url: string; flavor: string | undefined } | null = null;
+    const md = http.createServer((req, res) => {
+      seen = { url: req.url ?? "", flavor: req.headers["metadata-flavor"] as string | undefined };
+      const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+      res.end(`${part({ alg: "RS256" })}.${part({ exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`);
+    });
+    await new Promise<void>((r) => md.listen(0, "127.0.0.1", () => r()));
+    try {
+      const runApi = parseCheckApi({ PLZBOT_CHECK_API_URL: "https://svc-abc-uc.a.run.app", PLZBOT_CHECK_API_KEY: "k", PLZBOT_CHECK_API_METADATA_URL: `http://127.0.0.1:${(md.address() as AddressInfo).port}` })!;
+      const calls: any[] = [];
+      expect(await new ApiVerifier(runApi, fakeFetch(calls)).verify(gptbot, IP.gptbot, GPTBOT_UA, null, "2026-11-10T00:00:00.000Z")).toMatchObject({ verified: true });
+      expect(calls[0].headers.authorization).toMatch(/^Bearer [\w-]+\.[\w-]+\.c2ln$/);
+      expect(seen!.flavor).toBe("Google");
+      expect(seen!.url).toContain("audience=https%3A%2F%2Fsvc-abc-uc.a.run.app&");
+    } finally {
+      await new Promise<void>((r) => md.close(() => r()));
+    }
+  });
+
+  it("fails fast when the metadata server is down: one attempt, not one per claim (review 8, R-343)", async () => {
+    let hits = 0;
+    const md = http.createServer((_req, res) => {
+      hits++;
+      res.statusCode = 500;
+      res.end();
+    });
+    await new Promise<void>((r) => md.listen(0, "127.0.0.1", () => r()));
+    try {
+      const runApi = parseCheckApi({ PLZBOT_CHECK_API_URL: "https://svc-abc-uc.a.run.app", PLZBOT_CHECK_API_KEY: "k", PLZBOT_CHECK_API_METADATA_URL: `http://127.0.0.1:${(md.address() as AddressInfo).port}` })!;
+      const calls: any[] = [];
+      const verifier = new ApiVerifier(runApi, fakeFetch(calls));
+      for (let i = 0; i < 50; i++) {
+        expect(await verifier.verify(gptbot, IP.gptbot, GPTBOT_UA, null, "2026-11-10T00:00:00.000Z")).toMatchObject({ verified: false, reason: "api_id_token_unavailable" });
+      }
+      expect(hits).toBe(1);
+      expect(calls).toHaveLength(0);
+    } finally {
+      await new Promise<void>((r) => md.close(() => r()));
+    }
   });
 
   it("never verifies when the API fails", async () => {
