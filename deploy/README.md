@@ -101,8 +101,12 @@ It never runs for pull requests or forks.
 `authorized_keys` it is bound to a single forced command, `~/plzbot-deploy`, so it can pull the
 latest `main` and run `deploy/deploy.sh` and nothing else (no shell, no forwarding, whatever the
 client asks for is ignored). `deploy/deploy.sh` rebuilds, restarts, waits up to ~3 minutes for the
-container to report healthy, prunes old images, and **rolls back to the previous commit if the new
-version does not become healthy** (the run then fails, so you see it). The workflow ends by
+container to report healthy, prunes old images, and **rolls back to the previous commit if the
+build, the restart or the health check fails** (the run then fails, so you see it). This
+repository is public, so its Actions logs are too: `deploy.sh` prints only a short status line,
+never the app's logs. Read those on the VM (`docker compose logs --tail 100 plzbot`). The app
+redacts passwords from URLs (`postgresql://...`, `https://user:pass@...`) in what it logs, and
+its startup errors do not repeat the URL settings. The workflow ends by
 checking `/healthz` on the public URL. Deploys are serialized: a second merge waits for the first.
 
 **One-time setup** (replace `<user>` and `<host>`; the key pair is generated locally):

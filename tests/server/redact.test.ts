@@ -6,6 +6,8 @@ import {
   redactHeaderValue,
   redactRawHeaders,
   redactUrl,
+  redactLogText,
+  describeErrorForLog,
 } from "../../src/server/privacy/redact.js";
 import { fingerprintHash } from "../../src/server/storage/dedupe.js";
 import { observed, unavailable, SCHEMA_VERSION, type Fingerprint } from "../../src/shared/schema/types.js";
@@ -185,5 +187,29 @@ describe("redactFingerprint", () => {
     const once = redactFingerprint(doc());
     expect(redactFingerprint(once)).toEqual(once);
     expect(() => redactFingerprint({ schemaVersion: "1.0.0" } as unknown as Fingerprint)).not.toThrow();
+  });
+});
+
+describe("redaction of log text (review 8, R-340)", () => {
+  it("replaces whole postgres:// and postgresql:// URLs, wherever they appear", () => {
+    for (const scheme of ["postgres", "postgresql", "POSTGRESQL"]) {
+      const out = redactLogText(`connect failed: ${scheme}://neon_user:s3cr3t-pw@ep-x.example.tech/db?sslmode=require&password=q (retrying)`);
+      expect(out).toBe(`connect failed: ${scheme}://${REDACTED} (retrying)`);
+    }
+    expect(redactLogText('url="postgresql://u:p@h/db"')).toBe(`url="postgresql://${REDACTED}"`);
+  });
+
+  it("removes user:password from any other URL, keeping the host", () => {
+    expect(redactLogText("GET https://user:pa@ss@api.example/v1 failed")).toBe(`GET https://${REDACTED}@api.example/v1 failed`);
+    expect(redactLogText("redis://:token@cache:6379 and mysql://root:pw@db")).toBe(`redis://${REDACTED}@cache:6379 and mysql://${REDACTED}@db`);
+    expect(redactLogText("https://api.example/path?q=1 has no credentials")).toBe("https://api.example/path?q=1 has no credentials");
+  });
+
+  it("describes an error by its stack only, redacted, without its other fields", () => {
+    const err = Object.assign(new TypeError("Invalid URL postgresql://u:SECRET@h/db"), { input: "https://u:SECRET2@x" });
+    const text = describeErrorForLog(err);
+    expect(text).toContain("TypeError: Invalid URL postgresql://");
+    expect(text).not.toContain("SECRET");
+    expect(describeErrorForLog("plain postgres://a:SECRET@b")).not.toContain("SECRET");
   });
 });
