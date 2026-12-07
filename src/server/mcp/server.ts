@@ -2,13 +2,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer, ResourceTemplate, createMcpHandler } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { buildFingerprint } from "../fingerprint.js";
-import { collectMcpHandshake, summarizeMcpHandshake, type McpDeclaredIdentity } from "../collectors/mcp.js";
+import { collectMcpHandshake, summarizeMcpHandshake } from "../collectors/mcp.js";
 import { SIGNAL_CATALOG, type CatalogEntry } from "../interpret/catalog.js";
 import { SCHEMA_VERSION } from "../../shared/schema/types.js";
 import type { RuntimeConfig } from "../runtime/config.js";
 import { getRequestContext } from "../runtime/requestContext.js";
 import type { FingerprintStore } from "../storage/postgres.js";
 import { limiterKey } from "../storage/rateLimit.js";
+import { getIp2AsnTable } from "../runtime/ip2asn.js";
+import { DeclaredJoins, type JoinOutcome, type JoinTraits } from "./declaredJoin.js";
 
 /**
  * plzbot.me's public MCP server, at POST /mcp (Streamable HTTP, stateless). See docs/MCP.md.
@@ -18,13 +20,14 @@ import { limiterKey } from "../storage/rateLimit.js";
  * - resources: read-only documents the application can load into context (here: plzbot://about, plzbot://signals…);
  * - prompts: reusable prompt templates (none yet).
  *
- * Every HTTP request gets a fresh McpServer from the factory below and nothing is kept between requests, so the
- * endpoint needs no sessions and scales like any other stateless API. The SDK's createMcpHandler speaks the
- * 2026-07-28 protocol and also answers 2025-era clients statelessly.
+ * Every HTTP request gets a fresh McpServer from the factory below, so the protocol itself is served
+ * statelessly. The SDK's createMcpHandler speaks the 2026-07-28 protocol and also answers 2025-era clients.
  *
  * Collection: a 2025-era initialize handshake is captured before the SDK answers it — the client's declared
  * identity (clientInfo, protocol version, capabilities) joined with the fingerprint of the very connection
- * that carried it, stored as kind "mcp_initialize". fingerprint_me can then show a caller both halves.
+ * that carried it, stored as kind "mcp_initialize". fingerprint_me can then show a caller both halves. To
+ * find the handshake again, the initialize response carries an Mcp-Session-Id; see declaredJoin.ts for how
+ * a call is joined to it, with or without that id, and how sure the join is.
  */
 
 const SERVER_INFO = { name: "plzbot", title: "plzbot.me", version: "1.0.0" };
@@ -69,9 +72,18 @@ const fingerprintOutput = z.object({
     .optional()
     .describe("What this client claimed in its initialize handshake, when a recent capture could be joined to this call"),
   match: z
-    .enum(["exact", "inferred"])
+    .enum(["session", "inferred"])
     .optional()
-    .describe("How the declared block was joined to this call: exact (same connection) or inferred (recent initialize from the same IP + JA4)"),
+    .describe("How the declared block was joined to this call: session (this call echoed the Mcp-Session-Id issued at initialize) or inferred (a scored match on JA4, network and User-Agent; see join)"),
+  join: z
+    .object({
+      method: z.enum(["mcp_session_id", "fingerprint_score", "none"]),
+      confidence: z.enum(["verified", "consistent", "none"]),
+      evidence: z.array(z.string()).describe("Keys that agreed: mcp_session_id, ja4_ab, ja4_full, same_ip, same_/24, same_/48, same_asn, same_user_agent"),
+      ageSeconds: z.number().nullable().describe("Seconds since the joined initialize"),
+      note: z.string(),
+    })
+    .describe("How this call was (or was not) joined to an initialize handshake, and how sure the join is"),
 });
 
 const catalogEntry = z.object({
@@ -111,8 +123,12 @@ interface Deps {
   store: FingerprintStore | null;
 }
 
+interface RouteDeps extends Deps {
+  joins: DeclaredJoins;
+}
+
 /** One McpServer for one HTTP request: `req` is that request, so fingerprint_me can describe the caller. */
-function buildServer(req: IncomingMessage, { config, store }: Deps): McpServer {
+function buildServer(req: IncomingMessage, { config, store, joins }: RouteDeps): McpServer {
   const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS });
 
   server.registerTool(
@@ -130,6 +146,8 @@ function buildServer(req: IncomingMessage, { config, store }: Deps): McpServer {
       const fp = await buildFingerprint(req, undefined, config);
       store?.save(fp, "mcp");
       const observed = Object.values(fp.server).flat().filter((o) => o.status === "observed");
+      const outcome = joins.lookup(sessionIdOf(req), joinTraits(req, config, fp));
+      const { declared } = outcome;
       const result: z.infer<typeof fingerprintOutput> = {
         fingerprintId: fp.fingerprintId,
         generatedAt: fp.generatedAt,
@@ -137,18 +155,18 @@ function buildServer(req: IncomingMessage, { config, store }: Deps): McpServer {
         derived: fp.derived.filter((d) => d.value !== null && d.value !== undefined).map((d) => ({ id: d.id, value: show(d.value) })),
         observations: observed.map((o) => ({ id: o.id, value: show(o.normalized ?? o.raw) })),
         assessments: fp.interpretation.assessments.map((a) => ({ id: a.id, category: a.category, title: a.title, statement: a.statement, confidence: a.confidence })),
+        join: { method: outcome.method, confidence: outcome.confidence, evidence: outcome.evidence, ageSeconds: outcome.ageSeconds, note: joinNote(outcome) },
       };
-      const declared = lookupDeclaredJoin(req, config, fp);
       if (declared) {
         result.declared = declared;
-        result.match = "inferred";
+        result.match = outcome.method === "mcp_session_id" ? "session" : "inferred";
       }
       const ja4 = result.derived.find((d) => d.id === "derived.ja4")?.value ?? "unavailable";
       const lines = [
         `plzbot fingerprint ${result.fingerprintId} (JA4 ${ja4}). ${result.observations.length} signals observed.`,
-        ...(declared
-          ? [`Declared at initialize (join inferred from a recent handshake on this IP + JA4): ${declared.name ?? "unnamed"} ${declared.version ?? ""}, protocol ${declared.protocolVersion ?? "unknown"}.`]
-          : []),
+        declared
+          ? `Declared at initialize: ${declared.name ?? "unnamed"} ${declared.version ?? ""}, protocol ${declared.protocolVersion ?? "unknown"}. ${result.join.note}`
+          : result.join.note,
         ...result.assessments.map((a) => `- [${a.category}, ${a.confidence}] ${a.title}: ${a.statement}`),
       ];
       return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: result };
@@ -219,34 +237,34 @@ function rateLimited(key: string, now = Date.now()): number | null {
   return w.count > MAX_PER_WINDOW ? Math.ceil((w.start + WINDOW_MS - now) / 1000) : null;
 }
 
-/**
- * Declared identities from recent initialize handshakes, for fingerprint_me's declared block.
- * The endpoint is stateless, so a tools/call arrives on a different request than the initialize
- * and nothing ties them together officially. The join key is (client IP, JA4) — the strongest
- * same-client evidence two separate requests offer — and joins made this way are always labeled
- * "inferred", never exact. Entries live for minutes; this is a join cache, not a session store.
- */
-const JOIN_TTL_MS = 5 * 60_000;
-const declaredJoins = new Map<string, { declared: McpDeclaredIdentity; expires: number }>();
-
-const joinKey = (clientIp: string | null, ja4: unknown): string => `${clientIp ?? ""}|${typeof ja4 === "string" ? ja4 : ""}`;
-const ja4Of = (fp: { derived: { id: string; value: unknown }[] }): unknown => fp.derived.find((d) => d.id === "derived.ja4")?.value;
-
-function recordDeclaredJoin(req: IncomingMessage, config: RuntimeConfig, fp: { derived: { id: string; value: unknown }[] }, declared: McpDeclaredIdentity): void {
-  const now = Date.now();
-  if (declaredJoins.size > 10_000) for (const [k, v] of declaredJoins) if (now > v.expires) declaredJoins.delete(k);
-  declaredJoins.set(joinKey(getRequestContext(req, config).clientIp, ja4Of(fp)), { declared, expires: now + JOIN_TTL_MS });
+/** The call's Mcp-Session-Id header, if it sent a plausible one. */
+function sessionIdOf(req: IncomingMessage): string | null {
+  const v = req.headers["mcp-session-id"];
+  const id = Array.isArray(v) ? v[0] : v;
+  return id && id.length <= 128 ? id : null;
 }
 
-function lookupDeclaredJoin(req: IncomingMessage, config: RuntimeConfig, fp: { derived: { id: string; value: unknown }[] }): McpDeclaredIdentity | null {
-  const key = joinKey(getRequestContext(req, config).clientIp, ja4Of(fp));
-  const hit = declaredJoins.get(key);
-  if (!hit) return null;
-  if (Date.now() > hit.expires) {
-    declaredJoins.delete(key);
-    return null;
-  }
-  return hit.declared;
+/** What the join compares between a handshake and a call. Kept in memory only, never returned. */
+function joinTraits(req: IncomingMessage, config: RuntimeConfig, fp: { derived: { id: string; value: unknown }[] }): JoinTraits {
+  const clientIp = getRequestContext(req, config).clientIp;
+  const ja4 = fp.derived.find((d) => d.id === "derived.ja4")?.value;
+  const ua = req.headers["user-agent"];
+  return {
+    clientIp,
+    asn: clientIp ? (getIp2AsnTable(config.ip2asnPath)?.lookup(clientIp)?.asn ?? null) : null,
+    ja4: typeof ja4 === "string" ? ja4 : null,
+    userAgent: typeof ua === "string" ? ua : null,
+  };
+}
+
+/** One plain sentence on how the declared block was joined, for the model and the person reading. */
+function joinNote(o: JoinOutcome): string {
+  if (o.method === "mcp_session_id")
+    return "Joined by Mcp-Session-Id: this call echoed the session id issued at initialize, so it belongs to the same MCP session (verified). The declared values are still the client's own claims.";
+  if (o.method === "fingerprint_score")
+    return `Joined by a scored match, not verified: a handshake ${o.ageSeconds}s ago agrees on ${o.evidence.join(", ")}. Consistent with the same client, but another client on the same network with the same TLS stack would look the same. Echo Mcp-Session-Id to make the join certain.`;
+  if (o.candidates > 1) return `Not joined: ${o.candidates} recent handshakes from similar clients declare different identities, and plzbot does not guess between them.`;
+  return "Not joined: no recent initialize handshake matches this call (send initialize first, and echo its Mcp-Session-Id).";
 }
 
 /** If the request body is a single JSON-RPC `initialize` message, return its params; else null. */
@@ -267,12 +285,12 @@ function sniffInitialize(body: string): { params: unknown } | null {
  * fingerprint are the handshake connection's own), attach the declared handshake, and store the
  * pair. Also feeds the join map so a following fingerprint_me call can show both halves.
  */
-async function captureInitialize(req: IncomingMessage, deps: Deps, params: unknown): Promise<void> {
+async function captureInitialize(req: IncomingMessage, deps: RouteDeps, params: unknown): Promise<string | null> {
   const fp = await buildFingerprint(req, undefined, deps.config);
   fp.server.mcp = collectMcpHandshake(params);
   deps.store?.save(fp, "mcp_initialize");
   const declared = summarizeMcpHandshake(params);
-  if (declared) recordDeclaredJoin(req, deps.config, fp, declared);
+  return declared ? deps.joins.record(declared, joinTraits(req, deps.config, fp)) : null;
 }
 
 /** Browsers send Origin; MCP clients running on servers usually don't. A present Origin must be one we trust. */
@@ -329,9 +347,10 @@ async function toWebRequest(req: IncomingMessage, config: RuntimeConfig): Promis
   return { request: new Request(`${scheme}://${host}${req.url ?? "/mcp"}`, { method, headers, body }), body };
 }
 
-async function sendWebResponse(webRes: Response, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function sendWebResponse(webRes: Response, req: IncomingMessage, res: ServerResponse, extraHeaders: Record<string, string> = {}): Promise<void> {
   res.statusCode = webRes.status;
   webRes.headers.forEach((value, name) => res.setHeader(name, value));
+  for (const [name, value] of Object.entries(extraHeaders)) res.setHeader(name, value);
   if (!webRes.body) return void res.end();
   const reader = webRes.body.getReader();
   req.on("close", () => void reader.cancel().catch(() => {})); // client went away: closing the stream cancels the call
@@ -346,7 +365,8 @@ async function sendWebResponse(webRes: Response, req: IncomingMessage, res: Serv
   }
 }
 
-export function mcpRoute(deps: Deps) {
+export function mcpRoute(baseDeps: Deps) {
+  const deps: RouteDeps = { ...baseDeps, joins: new DeclaredJoins() };
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!originAllowed(req.headers.origin, deps.config)) return plain(res, 403, "Origin not allowed");
     const retryAfter = rateLimited(limiterKey(getRequestContext(req, deps.config).clientIp));
@@ -357,9 +377,10 @@ export function mcpRoute(deps: Deps) {
     // this connection's own fingerprint) before the SDK answers and discards it. A capture failure
     // must never break the MCP response, so it is caught and logged, never thrown.
     const initialize = converted.body ? sniffInitialize(converted.body) : null;
+    let sessionId: string | null = null;
     if (initialize) {
       try {
-        await captureInitialize(req, deps, initialize.params);
+        sessionId = await captureInitialize(req, deps, initialize.params);
       } catch (err) {
         console.error(`[mcp] initialize capture failed: ${(err as Error).message}`);
       }
@@ -367,7 +388,12 @@ export function mcpRoute(deps: Deps) {
     // A handler per request, so the factory can close over this exact Node request (fingerprint_me needs its socket).
     const handler = createMcpHandler(() => buildServer(req, deps), { responseMode: "json" });
     try {
-      await sendWebResponse(await handler.fetch(converted.request), req, res);
+      const webRes = await handler.fetch(converted.request);
+      // The SDK serves 2025-era requests statelessly and issues no session id. plzbot issues one on a
+      // successful initialize so the client can echo it and fingerprint_me can join the two for certain.
+      // The SDK ignores the echoed header; nothing else depends on it.
+      const extra: Record<string, string> = sessionId && webRes.ok && !webRes.headers.has("mcp-session-id") ? { "mcp-session-id": sessionId } : {};
+      await sendWebResponse(webRes, req, res, extra);
     } finally {
       await handler.close();
     }
