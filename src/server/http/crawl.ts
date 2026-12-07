@@ -10,7 +10,7 @@
  */
 
 /** Public pages, in the order a sitemap should list them. */
-export const SITEMAP_PATHS = ["/", "/behavior", "/docs.html"] as const;
+export const SITEMAP_PATHS = ["/", "/whoami", "/behavior", "/docs.html"] as const;
 
 const DISALLOWED = ["/admin", "/api/v1/admin/", "/mcp"] as const;
 

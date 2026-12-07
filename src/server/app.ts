@@ -13,6 +13,7 @@ import { computeFeatures } from "./behavior/features.js";
 import { assess } from "./behavior/rules.js";
 import { mcpRoute } from "./mcp/server.js";
 import { robotsTxt, sitemapXml } from "./http/crawl.js";
+import { whoamiRoute } from "./whoami/page.js";
 
 /**
  * GET paths whose requests are stored as page views. robots.txt and the
@@ -20,7 +21,7 @@ import { robotsTxt, sitemapXml } from "./http/crawl.js";
  * instead of) any page, so they are often its only visit.
  */
 export const RECORDED_PATHS: readonly string[] = [
-  "/", "/index.html", "/behavior", "/behavior.html", "/docs.html", "/robots.txt", "/sitemap.xml",
+  "/", "/index.html", "/whoami", "/behavior", "/behavior.html", "/docs.html", "/robots.txt", "/sitemap.xml",
 ];
 
 function json(res: Parameters<Handler>[1], status: number, body: unknown): void {
@@ -76,6 +77,9 @@ export function createApp(config: RuntimeConfig = loadConfig(), store: Fingerpri
     res.end(sitemapXml(config.publicOrigin));
   });
 
+  // "Who are you?": the visitor's claim and whether it holds up, checked by the Agent Fingerprints API.
+  router.get("/whoami", whoamiRoute(config));
+
   router.get("/behavior", (req, res) => {
     req.url = "/behavior.html" + (req.url ?? "").slice("/behavior".length);
     staticHandler(req, res);
@@ -111,6 +115,7 @@ export function createApp(config: RuntimeConfig = loadConfig(), store: Fingerpri
         { method: "GET", path: "/api/v1/fingerprint", description: "Server-observed fingerprint for the current request." },
         { method: "POST", path: "/api/v1/fingerprint/client", description: "Submit browser-collected observations; returns the combined fingerprint." },
         { method: "POST", path: "/api/v1/behavior", description: "Submit an interaction trace ({trace:{events,...}}); returns a hedged human/automated verdict with cited evidence." },
+        { method: "GET", path: "/whoami?format=json", description: "What this client claims to be and whether the claim holds up (Agent Fingerprints API verdict). HTML without ?format=json." },
         { method: "GET", path: "/api/v1/signals", description: "Educational catalog of known signal ids." },
       ],
       documentation: "See docs/API.md in the repository.",

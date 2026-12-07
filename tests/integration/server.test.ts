@@ -165,6 +165,16 @@ describe("GET /api/v1/fingerprint over HTTP/1.1 (curl-like client)", () => {
   });
 });
 
+describe("GET /whoami over TLS", () => {
+  it("reads the JA4 from the captured handshake for the identity check", async () => {
+    const { status, body } = await httpsGetJson("/whoami?format=json", { "user-agent": "curl/8.5.0" });
+    expect(status).toBe(200);
+    expect(body.evidence.ja4).toMatch(/^t\d{2}[di]\d{2}\d{2}\w{2}_[0-9a-f]{12}_[0-9a-f]{12}$/);
+    expect(body.evidence.ip).toBe("127.0.0.1");
+    expect(body.claim.recognized_agent.name).toBe("curl");
+  });
+});
+
 describe("GET /api/v1/fingerprint over HTTP/2", () => {
   it("negotiates h2 and reports http2 settings", async () => {
     const { status, body } = await http2GetJson("/api/v1/fingerprint");
