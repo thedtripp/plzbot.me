@@ -141,8 +141,8 @@ for a CORS error.
   `Authorization`, `X-Api-Key`, `X-Auth-Token` and similar) are replaced with `[redacted]` in
   `http.headers_raw`; the header name and position stay, `Authorization` keeps its scheme
   (`Bearer [redacted]`) and `Cookie` keeps cookie names. Query-string values in
-  `request.target`, `http.target`, the HTTP/2 `:path` and `Referer` are redacted too, except
-  `utm_*`, `ref` and `source`. There's no fingerprinting value in a session token, so it is
+  `request.target`, `http.target`, the HTTP/2 `:path`, `Referer` and any other header whose value
+  is a URL are redacted too, except `utm_*`, `ref` and `source`. There's no fingerprinting value in a session token, so it is
   never echoed back or saved. See `src/server/privacy/redact.ts` and "Secrets in visitors'
   requests" in `docs/ARCHITECTURE.md`.
 - **Untrusted proxy headers.** `X-Forwarded-For`, `Forwarded`, and `X-Real-IP` are parsed and

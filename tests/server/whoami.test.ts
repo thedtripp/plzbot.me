@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { coveredHeaders, parseApiResult, VERDICTS } from "../../src/server/whoami/check.js";
+import type { IncomingMessage } from "node:http";
+import { buildSignedRequest, coveredHeaders, parseApiResult, VERDICTS } from "../../src/server/whoami/check.js";
 import { VERDICT_TEXT } from "../../src/server/whoami/page.js";
 import { parseCheckApi } from "../../src/server/runtime/config.js";
 
@@ -31,6 +32,26 @@ describe("whoami: signed request", () => {
   it("lists the header names a signature covers, without derived components", () => {
     expect(coveredHeaders('sig1=("@authority" "Signature-Agent" "content-type");created=1;tag="web-bot-auth"')).toEqual(["signature-agent", "content-type"]);
     expect(coveredHeaders("garbage")).toEqual([]);
+  });
+
+  it("forwards the signature headers but no credential header, even when the signature covers it", () => {
+    const req = {
+      method: "GET",
+      url: "/whoami?format=json",
+      headers: {
+        host: "plzbot.example",
+        signature: "sig1=:AAAA:",
+        "signature-input": 'sig1=("@authority" "signature-agent" "x-goog-api-key" "x-hub-signature" "cookie" "accept");created=1;tag="web-bot-auth"',
+        "signature-agent": '"https://chatgpt.com"',
+        "x-goog-api-key": "AIza-SECRET",
+        "x-hub-signature": "sha1=SECRET",
+        cookie: "sid=SECRET",
+        accept: "*/*",
+      },
+    } as unknown as IncomingMessage;
+    const { signed } = buildSignedRequest(req, "https");
+    expect(Object.keys(signed!.headers).sort()).toEqual(["accept", "signature", "signature-agent", "signature-input"]);
+    expect(JSON.stringify(signed)).not.toContain("SECRET");
   });
 });
 

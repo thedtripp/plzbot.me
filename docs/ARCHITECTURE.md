@@ -142,16 +142,24 @@ response, MCP result, stored record and admin export therefore only ever sees th
 The store redacts the whole document a second time just before saving, as a guard.
 
 - **Credential headers.** `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and
-  any header whose name says it carries a key, token, secret, password, session or signature
-  (`X-Api-Key`, `X-Auth-Token`, `X-Amz-Security-Token`, `X-Csrf-Token`, ...), in any casing.
+  any header whose name says it carries a key, token, secret, password, session, signature or
+  HMAC (`X-Api-Key`, `X-Auth-Token`, `X-Amz-Security-Token`, `X-Csrf-Token`,
+  `X-Shopify-Hmac-Sha256`, `X-Paypal-Transmission-Sig`, ...), in any casing.
   The header name and its position stay in `http.headers_raw`, so header order still counts.
   `Authorization` keeps its scheme (`Bearer [redacted]`), because the scheme says something
-  about the client. `Cookie` keeps each cookie's name (`sid=[redacted]; theme=[redacted]`).
-- **Query strings.** In `request.target`, `http.target`, the HTTP/2 `:path` and URL-valued
-  headers such as `Referer`, every query value is replaced, except `utm_*`, `ref` and `source`.
-  Parameter names and the path are kept. `user:password@` in an absolute URL is redacted too.
+  about the client. `Cookie` keeps each cookie's name (`sid=[redacted]; theme=[redacted]`). A
+  nameless cookie (a value sent with no `=`) is replaced whole, in `http.headers.cookie_names` too.
+- **Query strings.** In `request.target`, `http.target`, the HTTP/2 `:path`, URL-valued
+  headers such as `Referer`, and any other header whose value is a URL or a path with a query
+  (`X-Envoy-Original-Path`, `X-Upload-Url`), every query value is replaced, except `utm_*`,
+  `ref` and `source`. `;` separates parameters as `&` does. Parameter names and the path are
+  kept. A bare parameter (no `=`) is kept only if it looks like a word (`?debug`); one that could
+  be a token (`?7f3a9c1e...`) is replaced. Name=value pairs in a fragment (`#access_token=...`)
+  are redacted the same way. `user:password@` in an absolute URL is redacted too.
 - **What is not touched.** Everything else is recorded as before. The fingerprint hash does not
-  change, because every redacted field is one the hash already ignores (`dedupe.ts`).
+  change, because every redacted field is one the hash already ignores (`dedupe.ts`). Two
+  exceptions, both rare: a request with a nameless cookie, and one whose `User-Agent` is a URL
+  with a query, hash differently from before.
 - **Data saved before this existed.** Older rows may still hold secrets. A one-off clean-up
   rewrites them in place: `fingerprint_docs.doc`, `visits.target`, and the old
   `fingerprints_legacy` table if it exists. It never deletes a row, keeps every hash, and is

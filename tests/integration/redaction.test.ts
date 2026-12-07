@@ -16,16 +16,21 @@ import { resetStoreTables } from "../helpers/db.js";
  * request; neither the responses nor anything saved may contain a secret.
  */
 
-const SECRETS = ["sess-VALUE-1111", "bearer-VALUE-2222", "apikey-VALUE-3333", "query-VALUE-4444", "refq-VALUE-5555", "amz-VALUE-6666"];
+const SECRETS = [
+  "sess-VALUE-1111", "bearer-VALUE-2222", "apikey-VALUE-3333", "query-VALUE-4444", "refq-VALUE-5555", "amz-VALUE-6666",
+  "hmac-VALUE-7777", "envoy-VALUE-8888", "semi-VALUE-9999", "nameless-VALUE-0000",
+];
 const SECRET_HEADERS = {
-  cookie: `sid=${SECRETS[0]}; theme=dark`,
+  cookie: `sid=${SECRETS[0]}; theme=dark; ${SECRETS[9]}`,
   authorization: `Bearer ${SECRETS[1]}`,
   "x-api-key": SECRETS[2],
   referer: `https://elsewhere.example/reset?token=${SECRETS[4]}`,
   "x-amz-security-token": SECRETS[5],
+  "x-shopify-hmac-sha256": SECRETS[6],
+  "x-envoy-original-path": `/reset?token=${SECRETS[7]}`,
   "user-agent": "redaction-test/1.0",
 };
-const QUERY = `?access_token=${SECRETS[3]}&utm_source=test`;
+const QUERY = `?access_token=${SECRETS[3]}&utm_source=test;sig=${SECRETS[8]}`;
 
 function request(port: number, method: string, path: string, body?: unknown): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -110,14 +115,14 @@ describe("secrets in a visitor's request are redacted before anything sees them"
     const raw = obs("http.headers_raw").raw as string[];
     const value = (name: string) => raw[raw.findIndex((n, i) => i % 2 === 0 && n.toLowerCase() === name) + 1];
     expect(value("authorization")).toBe("Bearer [redacted]");
-    expect(value("cookie")).toBe("sid=[redacted]; theme=[redacted]");
+    expect(value("cookie")).toBe("sid=[redacted]; theme=[redacted]; [redacted]");
     expect(value("x-api-key")).toBe("[redacted]");
     expect(value("user-agent")).toBe("redaction-test/1.0");
     expect(obs("http.header_order").raw).toEqual(raw.filter((_, i) => i % 2 === 0));
-    expect(obs("http.headers.cookie_names").raw).toEqual(["sid", "theme"]);
+    expect(obs("http.headers.cookie_names").raw).toEqual(["sid", "theme", "[redacted]"]);
     expect(obs("http.headers.authorization_present").raw).toBe(true);
-    expect(obs("http.target").raw).toBe("/api/v1/fingerprint?access_token=[redacted]&utm_source=test");
-    expect(fp.request.target).toBe("/api/v1/fingerprint?access_token=[redacted]&utm_source=test");
+    expect(obs("http.target").raw).toBe("/api/v1/fingerprint?access_token=[redacted]&utm_source=test;sig=[redacted]");
+    expect(fp.request.target).toBe("/api/v1/fingerprint?access_token=[redacted]&utm_source=test;sig=[redacted]");
   });
 });
 
@@ -200,7 +205,7 @@ describe.skipIf(!DB_URL)("stored fingerprints never contain a visitor's secrets 
     expectNoSecrets(JSON.stringify((await db.query("SELECT doc FROM fingerprints_legacy")).rows));
     const rows = (await db.query("SELECT hash FROM fingerprint_docs")).rows;
     expect(rows).toEqual([{ hash: visit.hash }]);
-    expect((await db.query("SELECT target FROM visits")).rows[0].target).toBe("/api/v1/fingerprint?access_token=[redacted]&utm_source=test");
+    expect((await db.query("SELECT target FROM visits")).rows[0].target).toBe("/api/v1/fingerprint?access_token=[redacted]&utm_source=test;sig=[redacted]");
 
     const again = await redactStoredRows(db, { apply: true });
     expect(Object.values(again.tables).every((t) => t.changed === 0)).toBe(true);

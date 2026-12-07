@@ -5,6 +5,7 @@ import { getConnectionMeta } from "../tls-capture/frontProxy.js";
 import { classifyIp } from "../runtime/ipClass.js";
 import { matchAgentSignature, type ClientSignatureMatch } from "../derive/agentSignatures.js";
 import { StorageLimiter, limiterKey } from "../storage/rateLimit.js";
+import { isSecretHeader } from "../privacy/redact.js";
 
 /**
  * The "Who are you?" page's server-side check: what the visitor claims to be (its User-Agent, and
@@ -18,17 +19,9 @@ import { StorageLimiter, limiterKey } from "../storage/rateLimit.js";
 export const VERDICTS = ["verified", "contradicted", "inconsistent", "consistent", "claimed", "unknown"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-/** Headers never forwarded to the API or shown on the page, even when a signature covers them. */
-const SECRET_HEADERS = new Set([
-  "cookie",
-  "set-cookie",
-  "authorization",
-  "proxy-authorization",
-  "x-api-key",
-  "x-auth-token",
-  "x-csrf-token",
-  "x-xsrf-token",
-]);
+
+/** The Web Bot Auth headers themselves, always forwarded (their names look like credentials to isSecretHeader). */
+const WBA_HEADERS = new Set(["signature", "signature-input", "signature-agent"]);
 
 const MAX_UA_BYTES = 2048;
 const MAX_SIGNED_HEADERS = 32;
@@ -93,11 +86,13 @@ export function buildSignedRequest(req: IncomingMessage, scheme: string): { sign
   const url = `${scheme}://${authority}${req.url ?? "/"}`;
   if (url.length > MAX_SIGNED_URL_BYTES) return { signed: null, note: "The URL is too long to check." };
 
-  const names = new Set(["signature", "signature-input", "signature-agent", ...coveredHeaders(signatureInput)]);
+  const names = new Set([...WBA_HEADERS, ...coveredHeaders(signatureInput)]);
   const headers: Record<string, string> = {};
   let size = 0;
   for (const name of names) {
-    if (SECRET_HEADERS.has(name) || name.startsWith(":")) continue;
+    // Credential headers (the same list the capture redacts: privacy/redact.ts) are never forwarded,
+    // even when a signature covers them. The API then reports the signature unverifiable, never invalid.
+    if (name.startsWith(":") || (!WBA_HEADERS.has(name) && isSecretHeader(name))) continue;
     const v = header(req, name);
     if (v === undefined) continue;
     headers[name] = v;

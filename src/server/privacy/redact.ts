@@ -12,7 +12,12 @@ import type { Fingerprint, Observation } from "../../shared/schema/types.js";
  *   position are kept, so header order still works as a fingerprint; only the value goes.
  * - query-string values in the request target, the HTTP/2 :path and URL-valued headers such as
  *   Referer: tokens are often passed that way. Parameter names are kept; values are replaced,
- *   except for a few harmless campaign parameters (utm_*, ref, source).
+ *   except for a few harmless campaign parameters (utm_*, ref, source). ";" separates parameters
+ *   as "&" does. A bare parameter with no "=" is kept only if it looks like a word (`?debug`);
+ *   anything else (`?7f3a9c1e...`) can be a token and is replaced. Name=value pairs in a fragment
+ *   (`#access_token=...`, OAuth's implicit flow) are redacted the same way.
+ * - the query of any other header whose value is a URL or a path with a query
+ *   (X-Envoy-Original-Path, X-Upload-Url, ...), not only the headers known to carry one.
  * - user:password in an absolute URL.
  *
  * Every function here is idempotent: redacting an already-redacted value changes nothing, so the
@@ -45,10 +50,16 @@ const SECRET_HEADER_NAMES = new Set([
 ]);
 
 /** Any header whose name contains one of these is treated as secret too (case-insensitive). */
-const SECRET_NAME_PATTERN = /auth|token|secret|passw|pwd|api-?key|apikey|(^|[-_])key$|csrf|xsrf|session|cookie|jwt|signature|credential|bearer/;
+const SECRET_NAME_PATTERN = /auth|token|secret|passw|pwd|api-?key|apikey|(^|[-_])key$|csrf|xsrf|session|cookie|jwt|signature|credential|bearer|hmac|(^|[-_])sig($|[-_])/;
 
 /** Headers whose value is a URL, so their query string is redacted rather than the whole value. */
 const URL_HEADER_PATTERN = /^(:path|referer|referrer|location|content-location|x-original-url|x-rewrite-url|x-forwarded-uri|x-original-uri)$/;
+
+/** A value that is a URL or a request path with a query or fragment, in any header. */
+const URL_LIKE_VALUE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/|\/)\S*[?#]/;
+
+/** A bare query parameter (no "=") kept as it is: a short word such as `?debug` or `?amp`, never a token. */
+const BARE_WORD = /^[A-Za-z][A-Za-z_.-]{0,31}$/;
 
 /** Query parameters whose values are kept: campaign tags with no secret in them. Lowercase. */
 const KEEP_QUERY_PARAM = (name: string) => /^utm_[a-z]+$/.test(name) || name === "ref" || name === "source";
@@ -75,7 +86,10 @@ function redactAuthorization(value: string): string {
   return REDACTED;
 }
 
-/** "a=1; b=2" -> "a=[redacted]; b=[redacted]". Names that don't look like cookie names are dropped to "[redacted]" too. */
+/**
+ * "a=1; b=2" -> "a=[redacted]; b=[redacted]". Names that don't look like cookie names are dropped to
+ * "[redacted]" too, and so is a pair with no "=": browsers send a nameless cookie's value alone.
+ */
 function redactCookie(value: string): string {
   if (value.trim() === "") return value;
   return value
@@ -83,6 +97,7 @@ function redactCookie(value: string): string {
     .map((pair) => pair.trim())
     .filter(Boolean)
     .map((pair) => {
+      if (pair === REDACTED || !pair.includes("=")) return REDACTED;
       const name = pair.split("=")[0]!.trim();
       return COOKIE_NAME.test(name) ? `${name}=${REDACTED}` : REDACTED;
     })
@@ -102,17 +117,28 @@ function redactSetCookie(value: string): string {
  * purpose: request targets can be malformed, and this must never throw or drop the value.
  */
 export function redactUrl(url: string): string {
-  let out = url.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#@]*@/, `$1${REDACTED}@`);
+  // Up to the last "@" before the path: a password can hold an unencoded "@".
+  const out = url.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@/, `$1${REDACTED}@`);
+  const hash = out.indexOf("#");
   const q = out.indexOf("?");
-  if (q === -1) return out;
-  const hash = out.indexOf("#", q);
-  const query = hash === -1 ? out.slice(q + 1) : out.slice(q + 1, hash);
-  const fragment = hash === -1 ? "" : out.slice(hash);
-  const cleaned = query
-    .split("&")
-    .map((part) => {
+  const beforeHash = hash === -1 ? out : out.slice(0, hash);
+  const fragment = hash === -1 ? "" : out.slice(hash + 1);
+  let result = beforeHash;
+  if (q !== -1 && (hash === -1 || q < hash)) {
+    result = beforeHash.slice(0, q + 1) + redactParams(beforeHash.slice(q + 1), true);
+  }
+  if (hash !== -1) result += "#" + (fragment.includes("=") ? redactParams(fragment, false) : fragment);
+  return result;
+}
+
+/** Redacts the values in "a=1&b=2;c=3". Bare parts are kept only if they look like a word (or always, for a fragment). */
+function redactParams(params: string, query: boolean): string {
+  return params
+    .split(/([&;])/)
+    .map((part, i) => {
+      if (i % 2 === 1 || part === "") return part; // a separator, or an empty part
       const eq = part.indexOf("=");
-      if (eq === -1) return part; // a bare flag like "?debug" has no value
+      if (eq === -1) return !query || part === REDACTED || BARE_WORD.test(part) ? part : REDACTED;
       const name = part.slice(0, eq);
       let decoded = name;
       try {
@@ -122,16 +148,14 @@ export function redactUrl(url: string): string {
       }
       return KEEP_QUERY_PARAM(decoded.toLowerCase()) ? part : `${name}=${REDACTED}`;
     })
-    .join("&");
-  out = out.slice(0, q + 1) + cleaned + fragment;
-  return out;
+    .join("");
 }
 
 /** The value to record for one header. Non-secret headers come back unchanged. */
 export function redactHeaderValue(name: string, value: string): string {
   const n = name.toLowerCase();
   if (URL_HEADER_PATTERN.test(n)) return redactUrl(value);
-  if (!isSecretHeader(n)) return value;
+  if (!isSecretHeader(n)) return URL_LIKE_VALUE.test(value.trim()) ? redactUrl(value) : value;
   if (n === "authorization" || n === "proxy-authorization") return redactAuthorization(value);
   if (n === "cookie" || n === "cookie2") return redactCookie(value);
   if (n === "set-cookie" || n === "set-cookie2") return redactSetCookie(value);
