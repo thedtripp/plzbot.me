@@ -3,7 +3,9 @@
 plzbot.me serves a public [Model Context Protocol](https://modelcontextprotocol.io) (MCP) endpoint at
 `https://plzbot.me.ddtripp.com/mcp`, so an AI application (Claude, Cursor, ChatGPT, an agent you wrote) can ask
 plzbot what a website sees about the client making the request, and look up what each signal means. No account and
-no key are needed. Code: `src/server/mcp/server.ts`. Tests: `tests/integration/mcp.test.ts`.
+no key are needed. Code: `src/server/mcp/server.ts` and `src/server/mcp/declaredJoin.ts`. Tests:
+`tests/integration/mcp.test.ts`, `tests/integration/mcpCollection.test.ts`, `tests/integration/mcpDeclaredJoin.test.ts`
+and `tests/server/mcpDeclaredJoin.test.ts`.
 
 ## MCP in five minutes
 
@@ -53,8 +55,9 @@ AI app ──POST /mcp (JSON-RPC)──▶ Router ──▶ mcpRoute()
                                             └─ web Response ➜ Node response (works on HTTP/1.1 and HTTP/2)
 ```
 
-- **Stateless.** Each HTTP request gets a new `McpServer` and nothing is kept between requests. There are no
-  sessions to expire and no memory to leak, and it works behind any load balancer.
+- **Stateless protocol, one small join cache.** Each HTTP request gets a new `McpServer`, and the protocol keeps
+  no state between requests. The one exception is the declared-identity join below: a bounded in-memory map,
+  per process, whose entries expire.
 - **Same engine as the site.** `fingerprint_me` runs `buildFingerprint` on the MCP request itself. The front proxy
   captures that connection's TLS ClientHello, so the result includes the caller's JA3/JA4, HTTP/2 settings and
   headers. Results are saved like `GET /api/v1/fingerprint`, with kind `mcp`, under the same storage limits.
@@ -69,12 +72,53 @@ AI app ──POST /mcp (JSON-RPC)──▶ Router ──▶ mcpRoute()
 
 | Tool | Input | Returns |
 |---|---|---|
-| `fingerprint_me` | none | `structuredContent`: `fingerprintId`, `derived` (e.g. `derived.ja4`), `observations` (each observed signal), `assessments` (plzbot's hedged findings); plus a short text summary |
+| `fingerprint_me` | none | `structuredContent`: `fingerprintId`, `derived` (e.g. `derived.ja4`), `observations` (each observed signal), `assessments` (plzbot's hedged findings), `join` (how the call was joined to an `initialize`), and `declared` + `match` when it was (see below); plus a short text summary |
 | `explain_signal` | `query`: a signal id (`http.headers.user_agent`) or keywords (`tls cipher`), 1–100 characters | `structuredContent`: `exact`, `matches` (catalog entries: title, description, why it matters, caveats, references) |
 
 Both are marked `readOnlyHint: true` and `openWorldHint: false`. Each tool declares an `outputSchema`, and the SDK
 checks every result against it. Bad input comes back as a tool error (`isError: true`) that the model can read and
 correct.
+
+### Declared vs observed: joining a call to its handshake
+
+A 2025-era client opens with `initialize`, where it *declares* who it is (`clientInfo` name and version,
+protocol version, capabilities). That request is stored as kind `mcp_initialize`, together with the fingerprint
+of the connection that carried it, so the stored record already pairs the declared and observed halves.
+
+`fingerprint_me` arrives later, on a different request and often on a different connection. To show the
+declared block next to the call's own fingerprint, plzbot has to find that handshake again. It does so in one
+of two ways, and says which in `structuredContent.join` (`method`, `confidence`, `evidence`, `ageSeconds`,
+`note`) and in the text summary:
+
+| Join | When | `match` | `join.confidence` |
+|---|---|---|---|
+| **Session id** (`mcp_session_id`) | The initialize response carries an `Mcp-Session-Id`. The call echoed it back. Clients built on the MCP SDKs do this on their own (tested here with the TypeScript SDK). | `session` | `verified`: the call is part of the same MCP session |
+| **Scored match** (`fingerprint_score`) | The client echoed nothing. A recent handshake (2 minutes at most) agrees on all of: JA4 sections a and b, the network (same IP, same /24 or IPv6 /48, or same AS number), and the User-Agent. | `inferred` | `consistent`: never `verified` |
+| **None** | Nothing qualifies, or handshakes that declare different identities qualify equally. plzbot does not guess. | absent | `none` |
+
+Why not an exact key? The first version joined on exact client IP + full JA4. A live test on Nov 28, 2026 showed
+that real agent clients miss on both: their egress IP rotates inside a NAT or proxy pool between requests, and the
+JA4 extension hash (section c) changes when TLS session resumption changes the extensions offered. JA4 sections a
+and b (TLS version, cipher and extension counts, ALPN, cipher list) stayed the same.
+
+What each join proves:
+
+- A session-id join proves the call belongs to the session that sent the handshake. It does not make the declared
+  values true. They are still the client's own claims.
+- A scored join is evidence, not proof. Another client on the same network with the same TLS stack and the same
+  User-Agent would look the same. `join.evidence` lists what agreed (`ja4_ab`, `ja4_full`, `same_ip`,
+  `same_/24`, `same_/48`, `same_asn`, `same_user_agent`).
+- The AS number needs the optional offline table (`PLZBOT_IP2ASN_PATH`). Without it, a scored join needs the
+  same IP or prefix. Without a JA4 (plain-HTTP mode, or TLS terminated in front of plzbot), only the session id
+  can join.
+
+Safeguards. A call that carries some other session id never takes a scored join to another session. A session whose
+client has echoed its id once is not offered to calls without one. Session ids are random, kept in memory only as
+SHA-256 hashes for 30 minutes after last use, and never returned or stored. The header is redacted in stored
+fingerprints like any other session header (`src/server/privacy/redact.ts`). plzbot accepts the echoed id but does
+not require it: the SDK serves 2025 requests statelessly and ignores it. A restart forgets all sessions, and with
+more than one instance a call must reach the instance that saw the handshake. The 2026 protocol has no
+`initialize`, so its clients declare nothing and `join.method` is `none`.
 
 ### Limits
 

@@ -99,20 +99,32 @@ describe("MCP collection over plain HTTP", () => {
     expect(store.byKind("mcp_initialize")).toHaveLength(before);
   });
 
-  it("fingerprint_me shows the declared half next to the observed half, labeled inferred", async () => {
+  it("fingerprint_me shows the declared half next to the observed half, joined by session id", async () => {
     const client = new Client({ name: "declared-client", version: "9.9.9" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+    const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`));
+    await client.connect(transport);
     try {
       // The connect itself was a collection event.
       const own = store.byKind("mcp_initialize").find((fp) => mcpObs(fp, "mcp.client_info.name")?.normalized === "declared-client");
       expect(own).toBeDefined();
 
       const r = await client.callTool({ name: "fingerprint_me", arguments: {} });
-      const s = r.structuredContent as { declared?: { name: string; version: string }; match?: string; observations: { id: string }[] };
+      const s = r.structuredContent as { declared?: { name: string; version: string }; match?: string; join?: { method: string; confidence: string }; observations: { id: string }[] };
       expect(s.declared).toMatchObject({ name: "declared-client", version: "9.9.9" });
-      expect(s.match).toBe("inferred");
+      // The SDK client echoes the Mcp-Session-Id issued at initialize, so the join is certain.
+      expect(s.match).toBe("session");
+      expect(s.join).toMatchObject({ method: "mcp_session_id", confidence: "verified" });
       expect(s.observations.length).toBeGreaterThan(0);
       expect((r.content as { type: string; text: string }[])[0]!.text).toContain("Declared at initialize");
+
+      // The session id is a bearer value: redacted in the stored call and absent from the result.
+      const sessionId = transport.sessionId;
+      expect(sessionId).toBeTruthy();
+      const call = store.byKind("mcp").at(-1)!;
+      const raw = call.server.http.find((o) => o.id === "http.headers_raw")!.raw as string[];
+      expect(raw[raw.findIndex((h) => h.toLowerCase() === "mcp-session-id") + 1]).toBe("[redacted]");
+      expect(JSON.stringify(call)).not.toContain(sessionId!);
+      expect(JSON.stringify(r)).not.toContain(sessionId!);
     } finally {
       await client.close();
     }

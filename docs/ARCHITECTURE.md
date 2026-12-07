@@ -104,6 +104,8 @@ src/
       catalog.ts            static per-signal educational metadata (id -> title/description/why/refs)
       rules/                 automation.ts, consistency.ts, identifiability.ts
     api/v1/                 route handlers
+    mcp/                    public MCP endpoint (server.ts) and the declared-identity join
+                            (declaredJoin.ts); see docs/MCP.md
     app.ts / index.ts       Express wiring, http2 server bootstrap
   client/
     collectors/             one file per signal group, browser-side
@@ -140,6 +142,8 @@ cookies, `Authorization` tokens, API keys, and tokens in the query string. plzbo
 them, so the collectors replace them with `[redacted]` before the fingerprint is built. Every
 response, MCP result, stored record and admin export therefore only ever sees the redacted form.
 The store redacts the whole document a second time just before saving, as a guard.
+The MCP `Mcp-Session-Id` that plzbot issues is redacted the same way (its name says "session"),
+and the declared-identity join keeps only its SHA-256 hash, in memory.
 
 - **Credential headers.** `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and
   any header whose name says it carries a key, token, secret, password, session, signature or
