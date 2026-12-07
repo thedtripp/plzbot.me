@@ -9,6 +9,7 @@
  */
 import pg from "pg";
 import { redactStoredRows } from "../storage/redactStored.js";
+import { redactLogText } from "../privacy/redact.js";
 
 async function main(): Promise<void> {
   const url = process.env.PLZBOT_DATABASE_URL ?? process.env.DATABASE_URL;
@@ -28,6 +29,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(`redact-stored failed: ${(err as Error).message}`);
+  console.error(`redact-stored failed: ${redactLogText((err as Error).message)}`);
   process.exit(1);
 });

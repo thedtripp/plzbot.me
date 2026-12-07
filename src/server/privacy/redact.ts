@@ -217,3 +217,21 @@ export function redactFingerprint<T extends Fingerprint>(fp: T): T {
       : server,
   };
 }
+
+/**
+ * Redacts credentials from text that is about to be printed or logged: an error message, a stack
+ * trace, a setting. Any `scheme://user:password@` loses its user and password, and a whole
+ * `postgres://` or `postgresql://` URL is replaced, since its query can carry a password too.
+ * The deploy log and the container's log can be read by more people than the database.
+ */
+export function redactLogText(text: string): string {
+  return text
+    .replace(/\b(postgres(?:ql)?:\/\/)[^\s"'<>`]*/gi, `$1${REDACTED}`)
+    .replace(/\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#"'<>`]*@/g, `$1${REDACTED}@`);
+}
+
+/** An error, as safe text for a log: its stack (or message), credentials redacted, no other fields. */
+export function describeErrorForLog(err: unknown): string {
+  const text = err instanceof Error ? (err.stack ?? `${err.name}: ${err.message}`) : String(err);
+  return redactLogText(text);
+}

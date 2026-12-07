@@ -6,6 +6,7 @@ import { FrontProxy } from "./tls-capture/frontProxy.js";
 import { loadConfig, type RuntimeConfig } from "./runtime/config.js";
 import { startAcmeHttpServer, watchCertificates } from "./runtime/acmeHttp.js";
 import { createStore, type FingerprintStore } from "./storage/postgres.js";
+import { describeErrorForLog, redactLogText } from "./privacy/redact.js";
 
 const log = (msg: string) => console.log(msg);
 
@@ -107,13 +108,14 @@ async function startTlsMode(config: RuntimeConfig, store: FingerprintStore | nul
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const store = createStore(config, (m) => console.error(m));
+  const store = createStore(config, (m) => console.error(redactLogText(m)));
   if (!store) log("No PLZBOT_DATABASE_URL set: fingerprints are NOT being saved.");
   if (config.mode === "http") await startHttpMode(config, store);
   else await startTlsMode(config, store);
 }
 
 main().catch((err) => {
-  console.error("Fatal startup error:", err);
+  // Only the stack, credentials redacted: an error's other fields (a bad URL's `input`) can hold a setting.
+  console.error(`Fatal startup error: ${describeErrorForLog(err)}`);
   process.exit(1);
 });

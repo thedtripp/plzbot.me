@@ -1,5 +1,6 @@
 import path from "node:path";
 import { REPO_ROOT } from "./paths.js";
+import { redactLogText } from "../privacy/redact.js";
 
 /**
  * Runtime configuration, all from environment variables so the same build runs unchanged in
@@ -95,11 +96,17 @@ function parseMetadataUrl(raw: string | undefined): string[] {
   return [url.href.replace(/\/+$/, "")];
 }
 
+/** A setting's value as it may appear in an error message: short, credentials redacted. */
+function shown(raw: string): string {
+  const v = redactLogText(raw);
+  return v.length > 40 ? `${v.slice(0, 40)}...` : v;
+}
+
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const raw = env[name];
   if (raw === undefined || raw === "") return fallback;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} must be a non-negative integer, got "${raw}"`);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} must be a non-negative integer, got "${shown(raw)}"`);
   return n;
 }
 
@@ -110,7 +117,7 @@ export function parseTrustedProxy(raw: string | undefined, headerRaw: string | u
   }
   if (raw.toLowerCase() === "true") return { hops: 1, clientIpHeader: header };
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0) throw new Error(`PLZBOT_TRUST_PROXY must be a hop count or true/false, got "${raw}"`);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`PLZBOT_TRUST_PROXY must be a hop count or true/false, got "${shown(raw)}"`);
   return { hops: n, clientIpHeader: header };
 }
 
@@ -121,10 +128,11 @@ export function parseCheckApi(env: NodeJS.ProcessEnv): CheckApiConfig | null {
   try {
     url = new URL(raw);
   } catch {
-    throw new Error(`PLZBOT_CHECK_API_URL must be an http or https URL, got "${raw}"`);
+    // The value is not repeated: it may hold credentials, and startup errors end up in logs.
+    throw new Error("PLZBOT_CHECK_API_URL must be an http or https URL.");
   }
   if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.search || url.hash) {
-    throw new Error(`PLZBOT_CHECK_API_URL must be an http or https base URL without credentials, query or fragment, got "${raw}"`);
+    throw new Error("PLZBOT_CHECK_API_URL must be an http or https base URL without credentials, query or fragment.");
   }
   return {
     baseUrl: url.href.replace(/\/+$/, ""),
@@ -141,7 +149,7 @@ export function parseCheckApi(env: NodeJS.ProcessEnv): CheckApiConfig | null {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig {
   const modeRaw = (env.PLZBOT_MODE ?? "tls").toLowerCase();
-  if (modeRaw !== "tls" && modeRaw !== "http") throw new Error(`PLZBOT_MODE must be "tls" or "http", got "${modeRaw}"`);
+  if (modeRaw !== "tls" && modeRaw !== "http") throw new Error(`PLZBOT_MODE must be "tls" or "http", got "${shown(modeRaw)}"`);
   const mode = modeRaw as ServerMode;
 
   // PaaS platforms conventionally inject PORT; honor it when PLZBOT_PORT isn't set.

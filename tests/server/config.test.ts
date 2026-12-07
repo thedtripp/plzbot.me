@@ -42,3 +42,24 @@ describe("runtime config", () => {
     expect(clientFromForwardedFor("203.0.113.50", 0)).toBeNull();
   });
 });
+
+describe("startup config errors never repeat credentials (review 8, R-340)", () => {
+  it("does not echo PLZBOT_CHECK_API_URL", () => {
+    for (const bad of ["https://user:SECRET@api.example", "postgresql://u:SECRET@h/db", "not a url SECRET"]) {
+      let msg = "";
+      try {
+        loadConfig({ PLZBOT_CHECK_API_URL: bad });
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      expect(msg, bad).toMatch(/PLZBOT_CHECK_API_URL/);
+      expect(msg, bad).not.toContain("SECRET");
+    }
+  });
+
+  it("redacts credentials from other bad values", () => {
+    expect(() => loadConfig({ PLZBOT_PORT: "postgres://u:SECRET@h/db" })).toThrow(/PLZBOT_PORT must be a non-negative integer, got "postgres:\/\/\[redacted\]"/);
+    expect(() => loadConfig({ PLZBOT_MODE: "https://u:SECRET@h" })).toThrow(/^(?!.*SECRET).*PLZBOT_MODE/);
+    expect(() => parseTrustedProxy("x://u:SECRET@h", undefined)).toThrow(/^(?!.*SECRET).*PLZBOT_TRUST_PROXY/);
+  });
+});

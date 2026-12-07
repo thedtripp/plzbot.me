@@ -28,6 +28,7 @@ import { harvest } from "../harvest/harvest.js";
 import { summaryMarkdown, writeOutput } from "../harvest/output.js";
 import { openReadOnly } from "../harvest/pgSource.js";
 import { ApiVerifier, LocalVerifier } from "../harvest/verify.js";
+import { redactLogText } from "../privacy/redact.js";
 import type { Verifier } from "../harvest/types.js";
 
 interface Args {
@@ -71,7 +72,7 @@ async function main(): Promise<void> {
   try {
     args = parseArgs(process.argv.slice(2));
   } catch (err) {
-    console.error(`harvest-crawlers: ${(err as Error).message}`);
+    console.error(`harvest-crawlers: ${redactLogText((err as Error).message)}`);
     process.exit(2);
   }
   const url = process.env.PLZBOT_DATABASE_URL ?? process.env.DATABASE_URL;
@@ -130,7 +131,7 @@ async function main(): Promise<void> {
 
 if (process.argv[1] && /harvestCrawlers\.(ts|js)$/.test(process.argv[1])) {
   main().catch((err) => {
-    console.error(`harvest-crawlers failed: ${(err as Error).message}`);
+    console.error(`harvest-crawlers failed: ${redactLogText((err as Error).message)}`);
     process.exit(1);
   });
 }
