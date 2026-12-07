@@ -18,6 +18,7 @@
     "certs": "node scripts/gen-dev-certs.mjs",
     "probe": "node scripts/probe.mjs",
     "redact-stored": "node --import tsx src/server/tools/redactStored.ts",
+    "harvest-crawlers": "node --import tsx src/server/tools/harvestCrawlers.ts",
     "pretest": "node scripts/build-client.mjs",
     "test": "vitest run",
     "test:watch": "vitest",

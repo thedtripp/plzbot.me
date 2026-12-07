@@ -63,6 +63,17 @@ PLZBOT_CHECK_API_URL=http://127.0.0.1:18080 PLZBOT_CHECK_API_KEY=dev-key npm run
 curl -sk -A "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" "https://127.0.0.1:8443/whoami?format=json"
 ```
 
+## Crawler harvest
+
+A read-only command that finds the visits of genuine crawlers in the stored data (Googlebot, GPTBot,
+ClaudeBot, ...), verifies each one by its operator's IP feed or reverse DNS, never by its user agent,
+and writes their JA4, HTTP/2 fingerprint and header order as candidate captures for the public
+dataset. Its output holds no addresses, paths or secrets. See `docs/CRAWLER_HARVEST.md`.
+
+```sh
+docker compose exec plzbot node dist/src/server/tools/harvestCrawlers.js --dry-run
+```
+
 ## Documentation
 
 - `docs/ARCHITECTURE.md` — stack decisions, request flow, signal availability by environment.
@@ -70,6 +81,7 @@ curl -sk -A "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.
 - `docs/TLS_CAPTURE.md` — how raw TLS ClientHello bytes are captured for JA3/JA4 (and why the
   obvious approach doesn't work).
 - `docs/API.md` — endpoint reference, error handling, CORS, security considerations.
+- `docs/CRAWLER_HARVEST.md` — harvesting verified crawler captures for the public dataset.
 - `deploy/README.md` — deployment modes, environment variables, free-tier VM and PaaS recipes.
 - `public/docs.html` — the in-app educational write-up (served at `/docs.html`), covering HTTP,
   TLS, HTTP/2, and browser fingerprinting concepts for a general audience.

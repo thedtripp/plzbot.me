@@ -108,6 +108,9 @@ src/
     api/v1/                 route handlers
     mcp/                    public MCP endpoint (server.ts) and the declared-identity join
                             (declaredJoin.ts); see docs/MCP.md
+    harvest/                read-only crawler harvest: verified crawler captures for the
+                            public dataset; see docs/CRAWLER_HARVEST.md
+    tools/                  one-off commands run by hand (redactStored.ts, harvestCrawlers.ts)
     app.ts / index.ts       Express wiring, http2 server bootstrap
   client/
     collectors/             one file per signal group, browser-side
