@@ -194,6 +194,28 @@ describe("Agent Fingerprints API verification", () => {
     }
   });
 
+  it("fails fast when the metadata server is down: one attempt, not one per claim (review 8, R-343)", async () => {
+    let hits = 0;
+    const md = http.createServer((_req, res) => {
+      hits++;
+      res.statusCode = 500;
+      res.end();
+    });
+    await new Promise<void>((r) => md.listen(0, "127.0.0.1", () => r()));
+    try {
+      const runApi = parseCheckApi({ PLZBOT_CHECK_API_URL: "https://svc-abc-uc.a.run.app", PLZBOT_CHECK_API_KEY: "k", PLZBOT_CHECK_API_METADATA_URL: `http://127.0.0.1:${(md.address() as AddressInfo).port}` })!;
+      const calls: any[] = [];
+      const verifier = new ApiVerifier(runApi, fakeFetch(calls));
+      for (let i = 0; i < 50; i++) {
+        expect(await verifier.verify(gptbot, IP.gptbot, GPTBOT_UA, null, "2026-11-10T00:00:00.000Z")).toMatchObject({ verified: false, reason: "api_id_token_unavailable" });
+      }
+      expect(hits).toBe(1);
+      expect(calls).toHaveLength(0);
+    } finally {
+      await new Promise<void>((r) => md.close(() => r()));
+    }
+  });
+
   it("never verifies when the API fails", async () => {
     const down = (async () => {
       throw new Error("ECONNREFUSED");

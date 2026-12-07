@@ -24,7 +24,8 @@ captures in the dataset's format, ready for a dataset pull request.
      reverse DNS. The API is a private Cloud Run service, so for a `*.run.app` URL the tool also
      sends a Google ID token from the VM's metadata server, as `/whoami` does
      (`PLZBOT_CHECK_API_ID_TOKEN`, see `deploy/README.md`). If it cannot get one, no claim is
-     verified (`api_id_token_unavailable`).
+     verified (`api_id_token_unavailable`). A failed attempt is remembered for a minute, so the run
+     fails fast instead of waiting on the metadata server for every claim.
    - Otherwise it checks here: the agent's IP feed snapshots from a local dataset checkout
      (`--dataset`; the address must be in every snapshot the dataset holds), then
      forward-confirmed reverse DNS (the PTR name must be under the operator's documented domain

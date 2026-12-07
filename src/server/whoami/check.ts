@@ -248,7 +248,8 @@ export interface IdTokenProvider {
 /** The ID token source for this config, or null when the API is called with the key alone. */
 export function createIdTokenProvider(api: CheckApiConfig | null): IdTokenProvider | null {
   if (!api || api.idToken !== "metadata") return null;
-  return new MetadataIdTokenSource({ audience: new URL(api.baseUrl).origin, metadataUrls: api.metadataUrls, timeoutMs: Math.min(api.timeoutMs, 2000) });
+  // The token fetch has its own short timeout; the API call's budget starts after it.
+  return new MetadataIdTokenSource({ audience: new URL(api.baseUrl).origin, metadataUrls: api.metadataUrls });
 }
 
 function busy(tier: string): CheckOutcome {
@@ -276,7 +277,6 @@ export async function checkVisitor(
   if (visitor.signedRequest) query.signed_request = visitor.signedRequest;
   if (Object.keys(query).length === 0) return { status: "unavailable", reason: "There was nothing to check: no user agent, address or TLS fingerprint." };
 
-  const signal = AbortSignal.timeout(api.timeoutMs);
   let idToken: string | null = null;
   if (idTokens) {
     // Any failure is reported in general terms only: no token, no metadata server answer.
@@ -288,6 +288,8 @@ export async function checkVisitor(
   }
   const over = global.check(GLOBAL_KEY);
   if (over) return busy(over);
+  // The API's budget starts now, after the token, so a slow token fetch is not reported as the API timing out.
+  const signal = AbortSignal.timeout(api.timeoutMs);
   let res = await post(api, idToken, query, signal);
   let note: string | undefined;
   // The API rejects a malformed signed request with 400. Check the rest of the request instead.
