@@ -22,7 +22,7 @@ export interface FingerprintStore {
 
 const MAX_PENDING = 1000; // if the database is down, stop queueing instead of growing memory forever
 const FLUSH_EVERY_MS = 60_000;
-const SIZE_CHECK_EVERY_MS = 5 * 60_000;
+const SIZE_CHECK_EVERY_MS = 60 * 60_000;
 
 export function createStore(config: RuntimeConfig, log: (msg: string) => void): FingerprintStore | null {
   if (!config.databaseUrl) return null;
@@ -80,9 +80,13 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
   };
 
   // Overall size guard: past the cap, stop recording visits (they are counted as tier "size").
+  // Checked at startup and opportunistically after saves, at most hourly. A timer would
+  // query an idle database forever and keep serverless compute (Neon) from scaling to zero.
   let overCap = false;
+  let lastSizeCheckAt = 0;
   const checkSize = async () => {
     if (config.storeMaxTableMb <= 0) return;
+    lastSizeCheckAt = Date.now();
     try {
       await ensureSchema();
       const { rows } = await pool.query<{ bytes: string }>(
@@ -104,7 +108,7 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
     },
     (err) => log(`[store] database unreachable (${err.message}); will retry on next save`),
   );
-  const timers = [setInterval(() => void flushSuppressed(), FLUSH_EVERY_MS), setInterval(() => void checkSize(), SIZE_CHECK_EVERY_MS)];
+  const timers = [setInterval(() => void flushSuppressed(), FLUSH_EVERY_MS)];
   timers.forEach((t) => t.unref());
 
   return {
@@ -120,6 +124,9 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
       if (pool.waitingCount > MAX_PENDING) return;
       ensureSchema()
         .then(() => pool.query(INSERT_VISIT, visitParams(fp, visit, fp.fingerprintId, fp.request.receivedAt, kind, visit.ip)))
+        .then(() => {
+          if (Date.now() - lastSizeCheckAt >= SIZE_CHECK_EVERY_MS) void checkSize();
+        })
         .catch((err) => log(`[store] could not save fingerprint ${fp.fingerprintId}: ${err.message}`));
     },
     async query(sql, params = []) {
