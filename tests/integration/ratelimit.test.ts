@@ -68,7 +68,7 @@ describe.skipIf(!DB_URL)("rate limits on saving (Postgres)", () => {
     );
     const before = await count(db, "visits");
     expect(Number((await db.query("SELECT pg_total_relation_size('fingerprint_docs') AS b")).rows[0].b)).toBeGreaterThan(1024 * 1024);
-    // The size check runs at startup and every 5 minutes, so start a fresh store to notice the big table.
+    // The size check runs at startup and after saves (hourly at most), so start a fresh store to notice the big table.
     await new Promise<void>((r) => app.server.close(() => r()));
     await app.store.close();
 
