@@ -21,7 +21,11 @@ export interface FingerprintStore {
 }
 
 const MAX_PENDING = 1000; // if the database is down, stop queueing instead of growing memory forever
-const FLUSH_EVERY_MS = 60_000;
+// Suppressed counts are hourly aggregates, so flushing every minute only keeps serverless
+// compute (Neon, 5-minute idle suspend) awake under steady rate-limited traffic. Batch to
+// 15 minutes; close() and explicit flushSuppressed() calls still write immediately.
+const FLUSH_EVERY_MS = 15 * 60_000;
+const FLUSH_RETRY_BACKOFF_MS = 15 * 60_000;
 const SIZE_CHECK_EVERY_MS = 60 * 60_000;
 
 export function createStore(config: RuntimeConfig, log: (msg: string) => void): FingerprintStore | null {
@@ -45,7 +49,7 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
         throw err;
       }));
 
-  // Counts of visits not recorded, keyed by hour|ip|tier; flushed to the database every minute.
+  // Counts of visits not recorded, keyed by hour|ip|tier; flushed periodically (see FLUSH_EVERY_MS).
   let suppressed = new Map<string, { hour: string; ip: string; tier: string; n: number }>();
   const countSuppressed = (ip: string | null, tier: string) => {
     const hour = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString();
@@ -56,6 +60,7 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
     else suppressed.set(key, { hour, ip: addr, tier, n: 1 });
   };
 
+  let nextFlushRetryAt = 0;
   const flushSuppressed = async () => {
     if (suppressed.size === 0) return;
     const batch = suppressed;
@@ -70,6 +75,10 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
         );
       }
     } catch (err) {
+      // Back off instead of retrying on every timer tick: a down or quota-suspended
+      // database should not be queried (and woken) repeatedly. Explicit flushes and
+      // close() bypass the backoff; only the periodic timer honors it.
+      nextFlushRetryAt = Date.now() + FLUSH_RETRY_BACKOFF_MS;
       log(`[store] could not record rate-limited counts: ${(err as Error).message}`);
       for (const [k, r] of batch) {
         const again = suppressed.get(k);
@@ -108,7 +117,7 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
     },
     (err) => log(`[store] database unreachable (${err.message}); will retry on next save`),
   );
-  const timers = [setInterval(() => void flushSuppressed(), FLUSH_EVERY_MS)];
+  const timers = [setInterval(() => { if (Date.now() >= nextFlushRetryAt) void flushSuppressed(); }, FLUSH_EVERY_MS)];
   timers.forEach((t) => t.unref());
 
   return {
