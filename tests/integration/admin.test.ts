@@ -37,7 +37,7 @@ describe("admin disabled (no PLZBOT_ADMIN_PASSWORD)", () => {
   afterAll(() => new Promise<void>((r) => s.server.close(() => r())));
 
   it("does not reveal that the page or API exist", async () => {
-    for (const p of ["/admin", "/admin.html", "/api/v1/admin/overview", "/api/v1/admin/fingerprints"]) {
+    for (const p of ["/admin", "/admin.html", "/api/v1/admin/overview", "/api/v1/admin/fingerprints", "/api/v1/admin/export"]) {
       const r = await get(s.port, p, basic(PASSWORD));
       expect(r.status, p).toBe(404);
       expect(r.text).not.toContain("Fingerprint analysis");
@@ -51,7 +51,7 @@ describe("admin enabled, no database", () => {
   afterAll(() => new Promise<void>((r) => s.server.close(() => r())));
 
   it("requires the password for the page, the static path and the API", async () => {
-    for (const p of ["/admin", "/admin.html", "/api/v1/admin/overview"]) {
+    for (const p of ["/admin", "/admin.html", "/api/v1/admin/overview", "/api/v1/admin/export"]) {
       const none = await get(s.port, p);
       expect(none.status, p).toBe(401);
       expect(none.headers["www-authenticate"]).toMatch(/^Basic/);
@@ -78,6 +78,7 @@ describe("admin enabled, no database", () => {
 
   it("answers 503 for data endpoints when storage is not configured", async () => {
     expect((await get(s.port, "/api/v1/admin/overview", basic(PASSWORD))).status).toBe(503);
+    expect((await get(s.port, "/api/v1/admin/export", basic(PASSWORD))).status).toBe(503);
   });
 });
 
@@ -169,6 +170,49 @@ describe.skipIf(!DB_URL)("admin data endpoints (Postgres)", () => {
     expect((await list("")).rows.filter((r: any) => r.hostname === null).length).toBeGreaterThan(0); // loopback visits have none
     const overview = JSON.parse((await get(s.port, "/api/v1/admin/overview?days=7", auth)).text);
     expect(overview.topIps.find((r: any) => r.ip === "203.0.113.7").hostname).toBe("scan-17.example-isp.net");
+  });
+
+  it("exports every visit in the window, with each fingerprint document once", async () => {
+    // More rows than one read, many sharing a timestamp that a JS Date would round, plus one visit outside the window.
+    await store.query(
+      `INSERT INTO visits (id, seen_at, kind, client_ip, target, fingerprint)
+       SELECT gen_random_uuid(), date_trunc('second', now()) - interval '1 day' - (n / 700) * interval '3 microseconds', 'page_view', '203.0.113.7', '/bulk', 'hash-for-hostname-test'
+       FROM generate_series(1, 2100) n`,
+    );
+    await store.query(
+      `INSERT INTO visits (id, seen_at, kind, client_ip, target, fingerprint) VALUES (gen_random_uuid(), now() - interval '10 days', 'page_view', '203.0.113.7', '/old', 'hash-for-hostname-test')`,
+    );
+    const r = await get(s.port, "/api/v1/admin/export?days=7", auth);
+    expect(r.status).toBe(200);
+    expect(r.headers["content-disposition"]).toMatch(/^attachment; filename="plzbot-export-\d{4}-\d\d-\d\d-7d\.json"$/);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    const body = JSON.parse(r.text);
+
+    const stored = await store.query<{ id: string }>("SELECT id FROM visits WHERE seen_at >= now() - interval '7 days'");
+    expect(body.rows).toHaveLength(stored.length);
+    expect(new Set(body.rows.map((x: any) => x.id))).toEqual(new Set(stored.map((x) => x.id)));
+    expect(body.rows.some((x: any) => x.target === "/old")).toBe(false);
+    for (const x of body.rows) {
+      expect(typeof x.seen_at).toBe("string");
+      expect(x).toHaveProperty("ip");
+      expect(x).toHaveProperty("ua");
+    }
+    expect(body.rows.map((x: any) => x.ua)).toContain("<script>alert(1)</script>");
+
+    // One document per distinct fingerprint, and every row can be joined to one.
+    const prints = body.details.map((d: any) => d.fingerprint);
+    expect(new Set(prints).size).toBe(prints.length);
+    expect(new Set(prints)).toEqual(new Set(body.rows.map((x: any) => x.fingerprint)));
+    for (const d of body.details) {
+      expect(d.doc.server.http).toBeInstanceOf(Array);
+      expect(body.rows.find((x: any) => x.fingerprint === d.fingerprint).id).toBe(d.id); // the newest visit
+    }
+    expect(JSON.parse((await get(s.port, "/api/v1/admin/export?days=30", auth)).text).rows).toHaveLength(stored.length + 1);
+  });
+
+  it("exports an empty window as valid JSON", async () => {
+    await store.query("TRUNCATE visits, fingerprint_docs");
+    expect(JSON.parse((await get(s.port, "/api/v1/admin/export?days=1", auth)).text)).toMatchObject({ days: 1, rows: [], details: [] });
   });
 });
 

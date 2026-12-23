@@ -88,6 +88,7 @@
           <option value="365">Last 365 days</option>
         </select>
       </label>
+      <a id="export" class="raw-toggle" href="/api/v1/admin/export?days=7" download title="Every visit in this time range, with its fingerprint document, as one JSON file. The filters below do not apply.">Download all (JSON)</a>
       <span id="status" class="muted">Loading…</span>
     </div>
 
@@ -332,10 +333,11 @@
       }).catch(function (e) { $("detail").textContent = e.message; $("detail-block").hidden = false; });
     }
 
-    $("days").addEventListener("change", function () { state.days = Number($("days").value); loadOverview(); loadList(true); });
+    $("days").addEventListener("change", function () { state.days = Number($("days").value); setExportLink(); loadOverview(); loadList(true); });
     $("more").addEventListener("click", function () { loadList(false); });
     $("detail-close").addEventListener("click", function () { $("detail-block").hidden = true; });
     $("f-clear").addEventListener("click", function () { ["f-kind", "f-ip", "f-host", "f-ja4", "f-agent", "f-q"].forEach(function (i) { $(i).value = ""; }); loadList(true); });
+    function setExportLink() { $("export").href = "/api/v1/admin/export?days=" + state.days; }
     var timer;
     ["f-ip", "f-host", "f-ja4", "f-agent", "f-q"].forEach(function (i) { $(i).addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(function () { loadList(true); }, 350); }); });
     $("f-kind").addEventListener("change", function () { loadList(true); });
