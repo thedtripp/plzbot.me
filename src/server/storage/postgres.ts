@@ -5,28 +5,40 @@ import { describeVisit } from "./dedupe.js";
 import { redactFingerprint } from "../privacy/redact.js";
 import { migrateLegacy } from "./legacy.js";
 import { StorageLimiter, limiterKey } from "./rateLimit.js";
+import type { VisitFields } from "./dedupe.js";
 import { INSERT_VISIT, SCHEMA, visitParams } from "./schema.js";
 
 /** page_view = HTML request, api_get = GET /api/v1/fingerprint, client_submit = browser POST, mcp = fingerprint_me tool call, mcp_initialize = MCP initialize handshake capture. */
 export type FingerprintKind = "page_view" | "api_get" | "client_submit" | "mcp" | "mcp_initialize";
 
 export interface FingerprintStore {
-  /** Fire-and-forget: never throws and never blocks the request. */
+  /**
+   * Fire-and-forget: never throws and never blocks the request. The visit waits in memory and is
+   * written with the others (see PLZBOT_STORE_FLUSH_MINUTES), so a crash loses what is waiting.
+   */
   save(fp: Fingerprint, kind: FingerprintKind): void;
-  /** Read-only helper for the analysis page. Waits for the tables to exist. */
+  /** Read-only helper for the analysis page. Writes waiting visits first, so results are up to date. */
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
-  /** Write the in-memory counts of rate-limited visits to the database now. */
-  flushSuppressed(): Promise<void>;
+  /** Write waiting visits and the counts of rate-limited ones to the database now. Never throws. */
+  flush(): Promise<void>;
   close(): Promise<void>;
 }
 
-const MAX_PENDING = 1000; // if the database is down, stop queueing instead of growing memory forever
-// Suppressed counts are hourly aggregates, so flushing every minute only keeps serverless
-// compute (Neon, 5-minute idle suspend) awake under steady rate-limited traffic. Batch to
-// 15 minutes; close() and explicit flushSuppressed() calls still write immediately.
-const FLUSH_EVERY_MS = 15 * 60_000;
-const FLUSH_RETRY_BACKOFF_MS = 15 * 60_000;
+// Visits are written in batches because every write keeps serverless compute (Neon, which sleeps
+// after 5 idle minutes and bills the time awake) running for at least that long.
+const FLUSH_AT_VISITS = 250; // write early once this many wait, so memory and shutdown time stay small
+const MAX_WAITING = 1000; // if the database is down, stop queueing instead of growing memory forever
+const RETRY_AFTER_MS = 15 * 60_000; // after a failed write, how long a full batch waits before trying again
 const SIZE_CHECK_EVERY_MS = 60 * 60_000;
+
+interface WaitingVisit {
+  fp: Fingerprint;
+  visit: VisitFields;
+  kind: FingerprintKind;
+}
+
+/** An error in this row's own data (SQLSTATE classes 22 and 23): trying again cannot help. */
+const isBadRow = (err: unknown) => /^2[23]/.test((err as { code?: string }).code ?? "");
 
 export function createStore(config: RuntimeConfig, log: (msg: string) => void): FingerprintStore | null {
   if (!config.databaseUrl) return null;
@@ -45,11 +57,11 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
       .query(SCHEMA)
       .then(() => migrateLegacy(pool, log)) // never throws; a failed migration is retried on next start
       .catch((err) => {
-        schemaReady = null; // retry on the next save
+        schemaReady = null; // retry at the next write
         throw err;
       }));
 
-  // Counts of visits not recorded, keyed by hour|ip|tier; flushed periodically (see FLUSH_EVERY_MS).
+  // Counts of visits not recorded, keyed by hour|ip|tier; written together with the waiting visits.
   let suppressed = new Map<string, { hour: string; ip: string; tier: string; n: number }>();
   const countSuppressed = (ip: string | null, tier: string) => {
     const hour = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString();
@@ -60,36 +72,91 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
     else suppressed.set(key, { hour, ip: addr, tier, n: 1 });
   };
 
-  let nextFlushRetryAt = 0;
-  const flushSuppressed = async () => {
-    if (suppressed.size === 0) return;
+  const writeSuppressed = async () => {
     const batch = suppressed;
     suppressed = new Map();
     try {
-      await ensureSchema();
-      for (const r of batch.values()) {
+      for (const [k, r] of [...batch]) {
         await pool.query(
           `INSERT INTO suppressed_fingerprints (hour, ip, tier, n) VALUES ($1, $2, $3, $4)
            ON CONFLICT (hour, ip, tier) DO UPDATE SET n = suppressed_fingerprints.n + EXCLUDED.n`,
           [r.hour, r.ip, r.tier, r.n],
         );
+        batch.delete(k); // written: a later failure must not count it again
       }
     } catch (err) {
-      // Back off instead of retrying on every timer tick: a down or quota-suspended
-      // database should not be queried (and woken) repeatedly. Explicit flushes and
-      // close() bypass the backoff; only the periodic timer honors it.
-      nextFlushRetryAt = Date.now() + FLUSH_RETRY_BACKOFF_MS;
-      log(`[store] could not record rate-limited counts: ${(err as Error).message}`);
       for (const [k, r] of batch) {
         const again = suppressed.get(k);
         if (again) again.n += r.n;
         else suppressed.set(k, r);
       }
+      throw err;
+    }
+  };
+
+  let waiting: WaitingVisit[] = [];
+  /** Writes `items` a few at a time. Those that could not be written go back in the queue, and the error is thrown. */
+  const writeVisits = async (items: WaitingVisit[]) => {
+    const todo = [...items];
+    const failed: WaitingVisit[] = [];
+    let error: unknown = null;
+    const worker = async () => {
+      while (!error && todo.length > 0) {
+        const item = todo.shift()!;
+        const { fp, visit, kind } = item;
+        try {
+          await pool.query(INSERT_VISIT, visitParams(fp, visit, fp.fingerprintId, fp.request.receivedAt, kind, visit.ip));
+        } catch (err) {
+          if (isBadRow(err)) log(`[store] could not save fingerprint ${fp.fingerprintId}: ${(err as Error).message}`);
+          else {
+            error = err;
+            failed.push(item);
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (error) {
+      waiting = [...failed, ...todo, ...waiting];
+      throw error;
+    }
+  };
+
+  let nextTryAt = 0;
+  let flushing: Promise<void> | null = null;
+  const flush = (): Promise<void> => (flushing ??= writeAll().finally(() => (flushing = null)));
+  const writeAll = async () => {
+    try {
+      let wrote = false;
+      while (waiting.length > 0 || suppressed.size > 0) {
+        await ensureSchema();
+        const batch = waiting;
+        waiting = [];
+        // The first visit with each fingerprint goes first, because its document is the one kept.
+        const seen = new Set<string>();
+        const first = batch.filter((w) => !seen.has(w.visit.hash) && seen.add(w.visit.hash));
+        const firstSet = new Set(first);
+        const rest = batch.filter((w) => !firstSet.has(w));
+        try {
+          await writeVisits(first);
+        } catch (err) {
+          waiting = [...waiting, ...rest];
+          throw err;
+        }
+        await writeVisits(rest);
+        if (suppressed.size > 0) await writeSuppressed();
+        wrote = true;
+      }
+      nextTryAt = 0;
+      if (wrote && Date.now() - lastSizeCheckAt >= SIZE_CHECK_EVERY_MS) void checkSize();
+    } catch (err) {
+      nextTryAt = Date.now() + RETRY_AFTER_MS;
+      log(`[store] could not write to the database; ${waiting.length} visit(s) waiting: ${(err as Error).message}`);
     }
   };
 
   // Overall size guard: past the cap, stop recording visits (they are counted as tier "size").
-  // Checked at startup and opportunistically after saves, at most hourly. A timer would
+  // Checked at startup and opportunistically after writes, at most hourly. A timer would
   // query an idle database forever and keep serverless compute (Neon) from scaling to zero.
   let overCap = false;
   let lastSizeCheckAt = 0;
@@ -115,10 +182,11 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
       log("[store] fingerprint storage enabled");
       void checkSize();
     },
-    (err) => log(`[store] database unreachable (${err.message}); will retry on next save`),
+    (err) => log(`[store] database unreachable (${err.message}); will retry at the next write`),
   );
-  const timers = [setInterval(() => { if (Date.now() >= nextFlushRetryAt) void flushSuppressed(); }, FLUSH_EVERY_MS)];
-  timers.forEach((t) => t.unref());
+  const timer = config.storeFlushMinutes > 0 ? setInterval(() => void flush(), Math.min(config.storeFlushMinutes, 1440) * 60_000) : null;
+  timer?.unref();
+  let full = false;
 
   return {
     save(original, kind) {
@@ -130,22 +198,25 @@ export function createStore(config: RuntimeConfig, log: (msg: string) => void): 
         countSuppressed(visit.ip, denied);
         return;
       }
-      if (pool.waitingCount > MAX_PENDING) return;
-      ensureSchema()
-        .then(() => pool.query(INSERT_VISIT, visitParams(fp, visit, fp.fingerprintId, fp.request.receivedAt, kind, visit.ip)))
-        .then(() => {
-          if (Date.now() - lastSizeCheckAt >= SIZE_CHECK_EVERY_MS) void checkSize();
-        })
-        .catch((err) => log(`[store] could not save fingerprint ${fp.fingerprintId}: ${err.message}`));
+      if (waiting.length >= MAX_WAITING) {
+        if (!full) log(`[store] ${MAX_WAITING} visits are waiting for the database: not keeping more until it is back`);
+        full = true;
+        return;
+      }
+      full = false;
+      waiting.push({ fp, visit, kind });
+      const writeNow = config.storeFlushMinutes <= 0 || waiting.length >= FLUSH_AT_VISITS;
+      if (writeNow && Date.now() >= nextTryAt) void flush();
     },
     async query(sql, params = []) {
       await ensureSchema();
+      await flush();
       return (await pool.query(sql, params)).rows;
     },
-    flushSuppressed,
+    flush,
     async close() {
-      timers.forEach((t) => clearInterval(t));
-      await flushSuppressed();
+      if (timer) clearInterval(timer);
+      await flush();
       await pool.end().catch(() => {});
     },
   };

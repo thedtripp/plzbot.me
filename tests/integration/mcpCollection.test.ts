@@ -27,7 +27,7 @@ class FakeStore implements FingerprintStore {
   async query<T = Record<string, unknown>>(): Promise<T[]> {
     return [];
   }
-  async flushSuppressed(): Promise<void> {}
+  async flush(): Promise<void> {}
   async close(): Promise<void> {}
   byKind(kind: FingerprintKind): Fingerprint[] {
     return this.saves.filter((s) => s.kind === kind).map((s) => s.fp);

@@ -23,7 +23,7 @@ function get(port: number, path: string, headers: Record<string, string> = {}): 
 
 const NO_LIMITS = { PLZBOT_STORE_LIMIT_PER_MINUTE: "0", PLZBOT_STORE_LIMIT_PER_HOUR: "0", PLZBOT_STORE_LIMIT_PER_DAY: "0" };
 const cfg = (extra: Record<string, string> = {}) =>
-  loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL, PLZBOT_ADMIN_PASSWORD: PASSWORD, ...NO_LIMITS, ...extra });
+  loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL, PLZBOT_STORE_FLUSH_MINUTES: "0", PLZBOT_ADMIN_PASSWORD: PASSWORD, ...NO_LIMITS, ...extra });
 
 async function listen(handler: http.RequestListener) {
   const server = http.createServer(handler);

@@ -40,6 +40,7 @@ fingerprint. HTTP mode is the fallback for zero-ops hosting.
 | `PLZBOT_CHECK_LIMIT_PER_MINUTE` / `_PER_HOUR` | `10` / `60` | Max API checks per visitor (IPv4 address or IPv6 /64). Over a limit the page still loads and says the check was skipped. `0` disables a tier. |
 | `PLZBOT_CHECK_GLOBAL_PER_MINUTE` / `_PER_DAY` | `20` / `500` | Max API calls from this server, all visitors together, per minute and per day (a day starts at the first call). The retry after a malformed signature counts as a call. Over a cap the page still loads and says the check is busy right now. `0` disables a tier. In memory: resets when the server restarts. |
 | `PLZBOT_STORE_MAX_TABLE_MB` | `800` | Stop saving visits while the stored data (`visits` + `fingerprint_docs`) is over this size (protects a 1 GB free database). `0` = no cap. |
+| `PLZBOT_STORE_FLUSH_MINUTES` | `30` | How long visits wait in memory before they are written together, so a serverless database (Neon) can sleep in between. Opening `/admin` or stopping the server writes them at once; a crash loses them. `0` = write each visit at once. |
 
 ## Option A — free VM, full TLS fingerprinting (recommended)
 

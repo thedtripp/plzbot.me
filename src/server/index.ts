@@ -23,6 +23,13 @@ function requireCerts(config: RuntimeConfig): { cert: Buffer; key: Buffer } {
   return { cert: fs.readFileSync(config.certPath), key: fs.readFileSync(config.keyPath) };
 }
 
+/** Writes the visits still in memory, then exits. Gives up before Docker's 10-second limit. */
+async function saveAndExit(store: FingerprintStore | null): Promise<void> {
+  setTimeout(() => process.exit(0), 8000).unref();
+  await store?.close();
+  process.exit(0);
+}
+
 /**
  * PLZBOT_MODE=http — plain HTTP/1.1 listener for PaaS-style deployments where the platform
  * terminates TLS and proxies to us. The TLS/JA3/JA4 half of the fingerprint is reported as
@@ -43,8 +50,7 @@ async function startHttpMode(config: RuntimeConfig, store: FingerprintStore | nu
   const shutdown = () => {
     log("\nShutting down...");
     server.close();
-    void (store?.close() ?? Promise.resolve()).finally(() => process.exit(0));
-    setTimeout(() => process.exit(0), 2000).unref();
+    void saveAndExit(store);
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -93,14 +99,14 @@ async function startTlsMode(config: RuntimeConfig, store: FingerprintStore | nul
   if (config.httpPort > 0) acmeServer = startAcmeHttpServer(config, log);
   const stopWatching = watchCertificates(config, (opts) => internalServer.setSecureContext(opts), log);
 
-  const shutdown = async () => {
+  const shutdown = () => {
     log("\nShutting down...");
     stopWatching();
     acmeServer?.close();
-    await frontProxy.close();
+    // Not awaited: closing waits for every open connection, and the waiting visits must be saved first.
+    void frontProxy.close();
     internalServer.close();
-    await store?.close();
-    process.exit(0);
+    void saveAndExit(store);
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

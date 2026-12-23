@@ -45,7 +45,7 @@ describe.skipIf(!DB_URL)("rate limits on saving (Postgres)", () => {
     for (let i = 0; i < 8; i++) statuses.push((await get(app.port, "/api/v1/fingerprint")).status);
     expect(statuses.every((s) => s === 200)).toBe(true); // visitors are never refused
     await settle();
-    await app.store.flushSuppressed();
+    await app.store.flush();
     expect(await count(db, "visits")).toBe(3);
     const rows = (await db.query("SELECT host(ip) AS ip, tier, n FROM suppressed_fingerprints")).rows;
     expect(rows).toEqual([{ ip: "127.0.0.1", tier: "fast", n: 5 }]);
@@ -76,7 +76,7 @@ describe.skipIf(!DB_URL)("rate limits on saving (Postgres)", () => {
     await settle(600); // startup size check
     for (let i = 0; i < 4; i++) await get(paused.port, "/api/v1/fingerprint");
     await settle();
-    await paused.store.flushSuppressed();
+    await paused.store.flush();
     expect(await count(db, "visits")).toBe(before); // nothing new saved
     const rows = (await db.query("SELECT tier, sum(n)::int AS n FROM suppressed_fingerprints GROUP BY tier")).rows;
     expect(rows).toEqual([{ tier: "size", n: 4 }]);

@@ -45,6 +45,8 @@ export interface RuntimeConfig {
   storeLimitPerDay: number;
   /** Stop saving full records once the fingerprints table passes this many MB (0 = no cap). Protects a small free-tier database. */
   storeMaxTableMb: number;
+  /** How long saved visits may wait in memory before they are written together. 0 = write each at once. */
+  storeFlushMinutes: number;
   /** Agent Fingerprints API used by the "Who are you?" page (/whoami). Null = the page says the check is unavailable. */
   checkApi: CheckApiConfig | null;
 }
@@ -177,6 +179,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     storeLimitPerHour: envInt(env, "PLZBOT_STORE_LIMIT_PER_HOUR", 30),
     storeLimitPerDay: envInt(env, "PLZBOT_STORE_LIMIT_PER_DAY", 100),
     storeMaxTableMb: envInt(env, "PLZBOT_STORE_MAX_TABLE_MB", 800),
+    storeFlushMinutes: envInt(env, "PLZBOT_STORE_FLUSH_MINUTES", 30),
     checkApi: parseCheckApi(env),
   };
 }

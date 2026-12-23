@@ -80,7 +80,7 @@ class FakeStore implements FingerprintStore {
   async query<T = Record<string, unknown>>(): Promise<T[]> {
     return [];
   }
-  async flushSuppressed(): Promise<void> {}
+  async flush(): Promise<void> {}
   async close(): Promise<void> {}
 }
 
@@ -145,7 +145,7 @@ describe.skipIf(!DB_URL)("stored fingerprints never contain a visitor's secrets 
     ]);
 
   beforeAll(async () => {
-    const config = loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL });
+    const config = loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL, PLZBOT_STORE_FLUSH_MINUTES: "0" });
     store = createStore(config, () => {})!;
     db = new pg.Pool({ connectionString: DB_URL, max: 2 });
     await resetStoreTables(db);
