@@ -9,7 +9,7 @@ import type { VisitFields } from "./dedupe.js";
  *    visit's own per-request values (its Host header, IP, ports, timestamps). Per-visit values
  *    for every visit live in `visits`.
  *  - visits: one small row per request (about 150 bytes): when, kind, IP, reverse-DNS name,
- *    Host header and path, pointing at its fingerprint.
+ *    Host header, path and Referer, pointing at its fingerprint.
  * suppressed_fingerprints counts visits that were NOT recorded because of a rate limit, per hour,
  * IP and tier (fast / medium / slow / size), so a flood stays visible without filling the database.
  */
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS visits (
   target      text,
   fingerprint text        NOT NULL REFERENCES fingerprint_docs (hash)
 );
+ALTER TABLE visits ADD COLUMN IF NOT EXISTS referrer text; -- added 2026-12; NULL on older visits
 CREATE INDEX IF NOT EXISTS visits_seen_at_idx ON visits (seen_at DESC);
 CREATE INDEX IF NOT EXISTS visits_client_ip_idx ON visits (client_ip);
 CREATE INDEX IF NOT EXISTS visits_fingerprint_idx ON visits (fingerprint);
@@ -47,9 +48,9 @@ export const INSERT_VISIT = `
 WITH d AS (
   INSERT INTO fingerprint_docs (hash, first_seen, ja4, doc) VALUES ($1, $2::timestamptz, $3, $4::jsonb) ON CONFLICT (hash) DO NOTHING
 )
-INSERT INTO visits (id, seen_at, kind, client_ip, hostname, host, target, fingerprint)
-VALUES ($5, $2::timestamptz, $6, $7::inet, $8, $9, $10, $1) ON CONFLICT (id) DO NOTHING`;
+INSERT INTO visits (id, seen_at, kind, client_ip, hostname, host, target, referrer, fingerprint)
+VALUES ($5, $2::timestamptz, $6, $7::inet, $8, $9, $10, $11, $1) ON CONFLICT (id) DO NOTHING`;
 
 export function visitParams(fp: unknown | Fingerprint, v: VisitFields, id: string, seenAt: string, kind: FingerprintKind | string, ip: string | null): unknown[] {
-  return [v.hash, seenAt, v.ja4, JSON.stringify(fp), id, kind, ip, v.hostname, v.host, v.target];
+  return [v.hash, seenAt, v.ja4, JSON.stringify(fp), id, kind, ip, v.hostname, v.host, v.target, v.referrer];
 }

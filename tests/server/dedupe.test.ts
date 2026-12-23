@@ -136,12 +136,18 @@ describe("describeVisit", () => {
     expect(describeVisit(f)).toMatchObject({ ip: "203.0.113.7", hostname: "scan-7.example.net", host: "admin.sslip.io", target: "/?probe=1", ja4: "t13d1715h1_5b57614c22b0_5c2c66f702b0" });
     expect(describeVisit(f).hash).toBe(fingerprintHash(f));
   });
+  it("keeps the Referer per visit, with secrets redacted, without changing the hash", () => {
+    const plain = fp(() => {});
+    const f = fp((x) => void x.server.http.push(observed("http.headers.referer", "http", "server", "header", "https://news.example/item?id=42&utm_source=hn", null)));
+    expect(describeVisit(f).referrer).toBe("https://news.example/item?id=[redacted]&utm_source=hn");
+    expect(describeVisit(f).hash).toBe(fingerprintHash(plain));
+  });
   it("tolerates missing pieces", () => {
     const f = fp((x) => {
       x.server.network = [];
       x.server.http = [];
       x.derived = [];
     });
-    expect(describeVisit(f)).toMatchObject({ ip: null, hostname: null, host: null, ja4: null });
+    expect(describeVisit(f)).toMatchObject({ ip: null, hostname: null, host: null, referrer: null, ja4: null });
   });
 });

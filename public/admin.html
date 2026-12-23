@@ -101,6 +101,15 @@
       <details class="data-table"><summary>Show data table</summary><div id="daily-table"></div></details>
     </section>
 
+    <section class="block">
+      <h2>Traffic sources</h2>
+      <p class="lead">From <code>utm_*</code> tags in the link, else the referring site. Both are sent by the visitor, so anyone can fake them. “Automated” means a rule linked the visit to automation or a non-browser client; “Browser, no flags” is a page whose JavaScript ran with no such rule firing, the best sign of a person but not proof. The rest are undecided. One person usually makes several visits: a page view plus a browser submission. Referring sites are recorded only since this report was added.</p>
+      <div class="scroll-x"><table class="list">
+        <thead><tr><th>Source</th><th>Medium</th><th>Campaign</th><th>Visits</th><th>IPs</th><th>Automated</th><th>Browser, no flags</th></tr></thead>
+        <tbody id="sources"></tbody>
+      </table></div>
+    </section>
+
     <div class="grid2">
       <section class="block"><h2>Top JA4 fingerprints</h2><p class="lead">Click one to filter the list below.</p><div id="top-ja4"></div></section>
       <section class="block"><h2>Self-identified agents</h2><p class="lead">From the User-Agent signature table; “(none)” means no match.</p><div id="top-agents"></div></section>
@@ -122,12 +131,15 @@
         <input id="f-host" placeholder="Hostname contains…" />
         <input id="f-ja4" placeholder="JA4" />
         <input id="f-agent" placeholder="Agent name" />
+        <input id="f-source" placeholder="Source" />
+        <input id="f-medium" placeholder="Medium" />
+        <input id="f-campaign" placeholder="Campaign" />
         <input id="f-q" placeholder="User-Agent contains…" />
         <button class="raw-toggle" id="f-clear" type="button">Clear</button>
       </div>
       <div class="scroll-x">
         <table class="list">
-          <thead><tr><th>Time (UTC)</th><th>Kind</th><th>IP</th><th>Hostname</th><th>Host header</th><th>JA4</th><th>Agent</th><th>Rules</th><th>User-Agent</th></tr></thead>
+          <thead><tr><th>Time (UTC)</th><th>Kind</th><th>IP</th><th>Hostname</th><th>Host header</th><th>JA4</th><th>Agent</th><th>Source</th><th>Rules</th><th>User-Agent</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
@@ -280,10 +292,24 @@
 
     function setFilter(name, value) { $("f-" + name).value = value || ""; loadList(true); $("rows").scrollIntoView({ behavior: "smooth", block: "start" }); }
 
+    function sourceLabel(r) { return r.source_type ? (r.source || "(no utm_source)") + (r.source_type === "referrer" ? " (referrer)" : "") : "—"; }
+    function sourceTable(rows) {
+      var box = $("sources"); clear(box);
+      if (!rows.length) { box.appendChild(el("tr", null, [el("td", { colspan: 7, "class": "muted", text: "No data in this range." })])); return; }
+      rows.forEach(function (r) {
+        var pct = function (n) { return num(n) + " (" + Math.round((n / r.n) * 100) + "%)"; }, name;
+        if (r.source_type) {
+          name = el("button", { "class": "link", type: "button", text: sourceLabel(r) });
+          name.addEventListener("click", function () { $("f-medium").value = r.medium || ""; $("f-campaign").value = r.campaign || ""; setFilter("source", r.source); });
+        } else name = el("span", { "class": "muted", text: "No tag or outside referrer" });
+        box.appendChild(el("tr", null, [el("td", { "class": "mono" }, [name]), el("td", { "class": "mono", text: r.medium || "" }), el("td", { "class": "mono", text: r.campaign || "" }), el("td", { text: num(r.n) }), el("td", { text: num(r.ips) }), el("td", { text: pct(r.automated) }), el("td", { text: pct(r.browser) })]));
+      });
+    }
+
     function loadOverview() {
       $("status").textContent = "Loading…"; $("status").className = "muted";
       return api("/api/v1/admin/overview?days=" + state.days).then(function (d) {
-        cards(d.totals, d.notSaved.byTier.reduce(function (s, r) { return s + r.n; }, 0)); chart(d.daily, d.days);
+        cards(d.totals, d.notSaved.byTier.reduce(function (s, r) { return s + r.n; }, 0)); chart(d.daily, d.days); sourceTable(d.sources);
         ranking("top-limited", d.notSaved.topIps, { label: function (r) { return r.ip === "0.0.0.0" ? "(unknown address)" : r.ip; }, sub: function (r) { return "limit: " + r.tiers + " · last " + ts(r.last_hour); }, onPick: function (r) { if (r.ip !== "0.0.0.0") setFilter("ip", r.ip); } });
         ranking("top-ja4", d.topJa4, { label: function (r) { return r.ja4; }, sub: function (r) { return num(r.ips) + " IP" + (r.ips === 1 ? "" : "s") + " · " + (r.ua || "no user agent"); }, onPick: function (r) { setFilter("ja4", r.ja4); } });
         ranking("top-agents", d.topAgents, { label: function (r) { return r.agent; }, sub: function (r) { return r.category; }, onPick: function (r) { if (r.agent !== "(none)") setFilter("agent", r.agent); } });
@@ -295,7 +321,7 @@
 
     function query() {
       var p = new URLSearchParams({ days: state.days, limit: state.limit, offset: state.offset });
-      [["kind", "f-kind"], ["ip", "f-ip"], ["host", "f-host"], ["ja4", "f-ja4"], ["agent", "f-agent"], ["q", "f-q"]].forEach(function (f) { var v = $(f[1]).value.trim(); if (v) p.set(f[0], v); });
+      [["kind", "f-kind"], ["ip", "f-ip"], ["host", "f-host"], ["ja4", "f-ja4"], ["agent", "f-agent"], ["source", "f-source"], ["medium", "f-medium"], ["campaign", "f-campaign"], ["q", "f-q"]].forEach(function (f) { var v = $(f[1]).value.trim(); if (v) p.set(f[0], v); });
       return p.toString();
     }
 
@@ -312,6 +338,7 @@
             el("td", { "class": "mono host", title: "Host header the visitor sent (chosen by the visitor, not verified)", text: r.host || "—" }),
             el("td", { "class": "mono", text: r.ja4 || "—" }),
             el("td", { text: r.agent || r.agent_category || "" }),
+            el("td", { "class": "mono host", title: r.referrer ? "Referer: " + r.referrer : "", text: sourceLabel(r) }),
             el("td", { text: String(r.rules) }),
             el("td", { "class": "ua", title: r.ua || "", text: r.ua || "" })
           ]);
@@ -321,7 +348,7 @@
         state.offset += d.rows.length;
         $("more").hidden = !d.hasMore;
         $("list-count").textContent = num(state.offset) + (d.hasMore ? "+" : "") + " shown";
-        if (reset && !d.rows.length) $("rows").appendChild(el("tr", null, [el("td", { colspan: 9, "class": "muted", text: "No matching fingerprints." })]));
+        if (reset && !d.rows.length) $("rows").appendChild(el("tr", null, [el("td", { colspan: 10, "class": "muted", text: "No matching fingerprints." })]));
       }).catch(function (e) { $("list-count").textContent = e.message; });
     }
 
@@ -336,10 +363,10 @@
     $("days").addEventListener("change", function () { state.days = Number($("days").value); setExportLink(); loadOverview(); loadList(true); });
     $("more").addEventListener("click", function () { loadList(false); });
     $("detail-close").addEventListener("click", function () { $("detail-block").hidden = true; });
-    $("f-clear").addEventListener("click", function () { ["f-kind", "f-ip", "f-host", "f-ja4", "f-agent", "f-q"].forEach(function (i) { $(i).value = ""; }); loadList(true); });
+    $("f-clear").addEventListener("click", function () { ["f-kind", "f-ip", "f-host", "f-ja4", "f-agent", "f-source", "f-medium", "f-campaign", "f-q"].forEach(function (i) { $(i).value = ""; }); loadList(true); });
     function setExportLink() { $("export").href = "/api/v1/admin/export?days=" + state.days; }
     var timer;
-    ["f-ip", "f-host", "f-ja4", "f-agent", "f-q"].forEach(function (i) { $(i).addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(function () { loadList(true); }, 350); }); });
+    ["f-ip", "f-host", "f-ja4", "f-agent", "f-source", "f-medium", "f-campaign", "f-q"].forEach(function (i) { $(i).addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(function () { loadList(true); }, 350); }); });
     $("f-kind").addEventListener("change", function () { loadList(true); });
 
     loadOverview();

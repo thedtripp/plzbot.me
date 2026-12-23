@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import net from "node:net";
 import type { Fingerprint, Observation } from "../../shared/schema/types.js";
+import { redactUrl } from "../privacy/redact.js";
 
 /**
  * What makes two fingerprints "the same", and what is recorded per visit instead.
@@ -74,6 +75,8 @@ export interface VisitFields {
   /** The Host header the visitor sent. Chosen by the visitor, so it is not trustworthy. */
   host: string | null;
   target: string;
+  /** The Referer the visitor sent, with query values redacted (utm_* kept). Chosen by the visitor. */
+  referrer: string | null;
   ja4: string | null;
 }
 
@@ -81,12 +84,14 @@ export function describeVisit(fp: Fingerprint): VisitFields {
   const find = (obs: Observation[], id: string) => obs.find((o) => o.id === id && o.status === "observed");
   const ptr = find(fp.server.network, "network.reverse_dns")?.normalized;
   const host = find(fp.server.http, "http.headers.host")?.raw;
+  const referrer = find(fp.server.http, "http.headers.referer")?.raw;
   return {
     hash: fingerprintHash(fp),
     ip: clientIp(fp),
     hostname: Array.isArray(ptr) && typeof ptr[0] === "string" ? ptr[0].slice(0, 255) : null,
     host: typeof host === "string" ? host.slice(0, 255) : null,
     target: fp.request.target.slice(0, 2000),
+    referrer: typeof referrer === "string" && referrer !== "" ? redactUrl(referrer).slice(0, 2000) : null,
     ja4: (fp.derived.find((d) => d.id === "derived.ja4")?.value as string | null | undefined) ?? null,
   };
 }

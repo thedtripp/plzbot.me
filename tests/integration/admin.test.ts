@@ -210,6 +210,52 @@ describe.skipIf(!DB_URL)("admin data endpoints (Postgres)", () => {
     expect(JSON.parse((await get(s.port, "/api/v1/admin/export?days=30", auth)).text).rows).toHaveLength(stored.length + 1);
   });
 
+  it("reports and filters visits by utm tag and referring site, beside the automation assessments", async () => {
+    await store.query("TRUNCATE visits, fingerprint_docs");
+    const doc = (ids: string[]) => JSON.stringify({ server: { http: [] }, derived: [], interpretation: { assessments: ids.map((id) => ({ id, confidence: "high" })) } });
+    await store.query("INSERT INTO fingerprint_docs (hash, first_seen, doc) VALUES ('clean', now(), $1), ('bot', now(), $2)", [doc(["identifiability.x"]), doc(["automation.non_browser_ua"])]);
+    const site = "plz.example";
+    const visit = (print: string, kind: string, target: string, referrer: string | null) =>
+      store.query(
+        "INSERT INTO visits (id, seen_at, kind, client_ip, host, target, referrer, fingerprint) VALUES (gen_random_uuid(), now(), $1, '203.0.113.7', $2, $3, $4, $5)",
+        [kind, site, target, referrer, print],
+      );
+    const tagged = "/?utm_source=LinkedIn&utm_medium=social&utm_campaign=launch";
+    await visit("clean", "page_view", tagged, "https://www.linkedin.com/");
+    await visit("clean", "client_submit", "/api/v1/fingerprint/client", `https://${site}${tagged}`); // the tagged page's own JavaScript
+    await visit("bot", "page_view", tagged, null);
+    await visit("clean", "page_view", "/", "https://news.example/item?id=[redacted]");
+    await visit("clean", "client_submit", "/api/v1/fingerprint/client", `https://${site}/`); // this site is not an outside source
+    await visit("clean", "page_view", "/", `https://evil.example/?utm_source=linkedin`); // another site's own tag is not ours
+    await visit("clean", "page_view", "/?utm_medium=email", null);
+    await visit("clean", "page_view", "/", "not a url");
+
+    const { sources } = JSON.parse((await get(s.port, "/api/v1/admin/overview?days=7", auth)).text);
+    expect(sources).toEqual([
+      { source_type: "tag", source: "linkedin", medium: "social", campaign: "launch", n: 3, ips: 1, automated: 1, browser: 1 },
+      { source_type: "referrer", source: "evil.example", medium: null, campaign: null, n: 1, ips: 1, automated: 0, browser: 0 },
+      { source_type: "referrer", source: "news.example", medium: null, campaign: null, n: 1, ips: 1, automated: 0, browser: 0 },
+      { source_type: "tag", source: null, medium: "email", campaign: null, n: 1, ips: 1, automated: 0, browser: 0 },
+      { source_type: null, source: null, medium: null, campaign: null, n: 2, ips: 1, automated: 0, browser: 1 },
+    ]);
+    const list = async (qs: string) => JSON.parse((await get(s.port, "/api/v1/admin/fingerprints?" + qs, auth)).text).rows;
+    expect(await list("source=LinkedIn")).toHaveLength(3);
+    expect(await list("source=linkedin&medium=social&campaign=other")).toHaveLength(0);
+    expect(await list("medium=email")).toHaveLength(1);
+    expect((await list("source=news.example"))[0].referrer).toBe("https://news.example/item?id=[redacted]");
+    expect(JSON.parse((await get(s.port, "/api/v1/admin/export", auth)).text).rows.filter((r: any) => r.source === "linkedin")).toHaveLength(3);
+  });
+
+  it("saves the Referer of a real request", async () => {
+    await get(s.port, "/?utm_source=github", { referer: "https://github.com/x?token=abc" });
+    let rows: { referrer: string }[] = [];
+    for (let i = 0; i < 100 && rows.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      rows = await store.query("SELECT referrer FROM visits WHERE target = '/?utm_source=github'");
+    }
+    expect(rows).toEqual([{ referrer: "https://github.com/x?token=[redacted]" }]);
+  });
+
   it("exports an empty window as valid JSON", async () => {
     await store.query("TRUNCATE visits, fingerprint_docs");
     expect(JSON.parse((await get(s.port, "/api/v1/admin/export?days=1", auth)).text)).toMatchObject({ days: 1, rows: [], details: [] });
