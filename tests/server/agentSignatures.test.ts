@@ -17,6 +17,7 @@ describe("agent signatures", () => {
     ["Go-http-client/2.0", "net/http", "http_library"],
     ["node", "undici (Node.js global fetch)", "http_library"],
     ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36", "HeadlessChrome", "headless_browser"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Code/1.106.0 Chrome/142.0.0.0 Electron/39.0.0 Safari/537.36", "Electron", "embedded_browser"],
   ])("recognizes %s", (ua, name, category) => {
     const m = matchAgentSignature(ua);
     expect(m?.name).toBe(name);

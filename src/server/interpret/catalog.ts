@@ -86,6 +86,34 @@ export const SIGNAL_CATALOG: Record<string, CatalogEntry> = {
     caveats: "Some automation setups explicitly patch this property back to false/undefined to evade detection.",
     references: [{ title: "W3C WebDriver: navigator.webdriver", url: "https://www.w3.org/TR/webdriver2/#interface" }],
   },
+  "browser.automation.console_inspector": {
+    title: "Console inspector attached",
+    description: "Whether logging an Error makes the browser format its stack trace immediately, which happens only when a console client is connected.",
+    whyItMatters:
+      "Playwright, Puppeteer, Selenium and other DevTools Protocol clients normally connect to the console, and this shows it even when navigator.webdriver has been hidden.",
+    caveats:
+      "Open developer tools do the same, so it means \"something is attached\", not \"automated\". A client that never enables the console is not seen. Depends on engine behavior that Chrome updates can change. Verified on Chromium 159 (December 2026).",
+  },
+  "browser.automation.webdriver_overridden": {
+    title: "navigator.webdriver replaced",
+    description: "Whether a script replaced the browser's built-in navigator.webdriver property.",
+    whyItMatters: "Automation that wants to look like a person often overwrites this property, and the replacement itself is visible.",
+    caveats:
+      "A heuristic: privacy extensions can do the same, and careful tools restore the original look. Hiding the flag with a browser launch option leaves no trace here. Verified on Chromium 159 (December 2026).",
+  },
+  "browser.automation.tool_globals": {
+    title: "Automation tool names on the page",
+    description: "Which of ChromeDriver, Playwright and Puppeteer left their own global names on the page.",
+    whyItMatters: "Suggests which tool is in use once other signals show that one is.",
+    caveats:
+      "A heuristic that any script can fake. Playwright and Puppeteer leave names only when a script exposes a function to the page, so most of their sessions show none. Verified on Chromium 159 (December 2026).",
+  },
+  "derived.browser_control": {
+    title: "Browser control summary",
+    description: "Separate answers for automation, instrumentation and an attached inspector, with the signals behind each and whether each is confirmed or a heuristic.",
+    whyItMatters: "Being inspected is not being automated. Keeping the answers apart avoids calling a developer with DevTools open a bot.",
+    caveats: "\"No known signals\" does not mean a person: well-hidden automation shows none of these.",
+  },
   "browser.graphics.canvas_hash": {
     title: "Canvas rendering hash",
     description: "A hash of pixel data produced by drawing fixed text/shapes to a hidden <canvas> and reading it back.",

@@ -26,8 +26,12 @@ const CATEGORY_TEXT: Record<string, { title: string; explain: string }> = {
   cli_tool: { title: "Command-line HTTP tool", explain: "is a command-line download tool run by a person or a script." },
   api_client: { title: "API testing client", explain: "is a desktop/CLI API client typically driven by a developer." },
   headless_browser: {
-    title: "Headless / embedded browser runtime",
+    title: "Headless browser runtime",
     explain: "is a real browser engine running without a visible window — the usual substrate for Puppeteer, Playwright, Selenium and browser-based AI agents.",
+  },
+  embedded_browser: {
+    title: "Browser built into a desktop app",
+    explain: "is the framework many desktop apps are built on, including VS Code and its built-in browser. A person is normally looking at the window, so this is not a sign of automation.",
   },
   scraping_framework: { title: "Web-scraping framework", explain: "is a purpose-built crawling framework." },
 };

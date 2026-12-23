@@ -1,5 +1,24 @@
 import type { Observation } from "../../shared/schema/types.js";
-import { safeObserve } from "../util.js";
+import { observeIfSupported, safeObserve } from "../util.js";
+
+/** Runs `use` with Error.prepareStackTrace replaced, and says whether the engine called it. */
+function formatsStack(use: () => void): boolean {
+  const E = Error as unknown as { prepareStackTrace?: unknown };
+  const had = Object.prototype.hasOwnProperty.call(E, "prepareStackTrace");
+  const old = E.prepareStackTrace;
+  let called = false;
+  E.prepareStackTrace = () => {
+    called = true;
+    return "";
+  };
+  try {
+    use();
+  } finally {
+    if (had) E.prepareStackTrace = old;
+    else delete E.prepareStackTrace;
+  }
+  return called;
+}
 
 /**
  * Established, publicly-documented automation-detection heuristics. None of these are
@@ -88,6 +107,47 @@ export function collectAutomation(): Observation[] {
       "notification_api",
       () => (typeof Notification !== "undefined" ? Notification.permission : "unsupported"),
     ),
+  );
+
+  // An attached console client (DevTools, or an automation tool that enabled the Runtime domain)
+  // makes the browser describe a logged Error, and so format its stack, at once. With nothing
+  // attached the stack is left unformatted. Needs an engine that calls Error.prepareStackTrace.
+  out.push(
+    observeIfSupported(
+      "browser.automation.console_inspector",
+      "browser.automation",
+      "console_side_effect",
+      () => formatsStack(() => void new Error("probe").stack),
+      () => formatsStack(() => console.debug(new Error("plzbot.me: checking whether a console is attached"))),
+    ),
+  );
+
+  // Hiding automation usually means replacing navigator.webdriver from a script.
+  out.push(
+    observeIfSupported(
+      "browser.automation.webdriver_overridden",
+      "browser.automation",
+      "property_descriptor",
+      () => "webdriver" in Navigator.prototype,
+      () => {
+        if (Object.prototype.hasOwnProperty.call(navigator, "webdriver")) return true;
+        const get = Object.getOwnPropertyDescriptor(Navigator.prototype, "webdriver")?.get;
+        return !get || !Function.prototype.toString.call(get).includes("[native code]");
+      },
+    ),
+  );
+
+  // Labels only, from a fixed list: which tools' own global names are present.
+  out.push(
+    safeObserve("browser.automation.tool_globals", "browser.automation", "window_property_probe", () => {
+      const names = Object.getOwnPropertyNames(window);
+      const found = (re: RegExp) => names.some((n) => re.test(n));
+      return [
+        ...(found(/^\$?cdc_[A-Za-z0-9]+_/) ? ["ChromeDriver"] : []),
+        ...(found(/^__(playwright|pw_)/) ? ["Playwright"] : []),
+        ...(found(/^(__)?puppeteer_/) ? ["Puppeteer"] : []),
+      ];
+    }),
   );
 
   return out;

@@ -102,6 +102,7 @@ src/
                            each: (req, connectionMeta) -> Observation[]
     normalize/              raw -> normalized value helpers, kept separate from collectors
     derive/                 derived attributes computed from observation sets
+                            (browserControl.ts: see docs/BROWSER_CONTROL.md)
     interpret/              signal catalog + rule engine -> Assessment[]
       catalog.ts            static per-signal educational metadata (id -> title/description/why/refs)
       rules/                 automation.ts, consistency.ts, identifiability.ts
