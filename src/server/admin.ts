@@ -8,10 +8,11 @@ import type { RuntimeConfig } from "./runtime/config.js";
 import { getRequestContext } from "./runtime/requestContext.js";
 import { PUBLIC_DIR } from "./runtime/paths.js";
 import type { FingerprintStore } from "./storage/postgres.js";
+import { streamExport, VISIT_COLUMNS } from "./adminExport.js";
 
 /**
  * Private analysis page over the stored fingerprints: GET /admin (HTML) and
- * GET /api/v1/admin/{overview,fingerprints,fingerprint}.
+ * GET /api/v1/admin/{overview,fingerprints,fingerprint,export}.
  *
  * Gate: HTTP Basic auth, password = PLZBOT_ADMIN_PASSWORD (any username). With no password
  * configured every admin path answers 404, so the page's existence isn't revealed. The page is
@@ -75,11 +76,7 @@ function gate(req: IncomingMessage, res: ServerResponse, config: RuntimeConfig):
 // One pass over the window; every report selects from this.
 const RECENT = `
 WITH recent AS (
-  SELECT v.id, v.seen_at, v.kind, host(v.client_ip) AS ip, d.ja4, v.hostname, v.host, v.target, v.fingerprint,
-    (SELECT o->>'raw' FROM jsonb_array_elements(d.doc->'server'->'http') o WHERE o->>'id' = 'http.headers.user_agent' LIMIT 1) AS ua,
-    (SELECT x->'value'->>'name' FROM jsonb_array_elements(d.doc->'derived') x WHERE x->>'id' = 'derived.client_signature' LIMIT 1) AS agent,
-    (SELECT x->'value'->>'category' FROM jsonb_array_elements(d.doc->'derived') x WHERE x->>'id' = 'derived.client_signature' LIMIT 1) AS agent_category,
-    CASE WHEN jsonb_typeof(d.doc->'interpretation'->'assessments') = 'array' THEN d.doc->'interpretation'->'assessments' ELSE '[]'::jsonb END AS assessments
+  SELECT ${VISIT_COLUMNS}
   FROM visits v JOIN fingerprint_docs d ON d.hash = v.fingerprint
   WHERE v.seen_at >= now() - make_interval(days => $1)
 )`;
@@ -197,6 +194,11 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
       params,
     );
     send(res, 200, { rows: rows.slice(0, limit), hasMore: rows.length > limit });
+  });
+
+  router.get("/api/v1/admin/export", async (req, res) => {
+    if (!gate(req, res, config) || !needStore(store, res)) return;
+    await streamExport(store, res, intParam(new URL(req.url ?? "", "http://x").searchParams.get("days"), 7, 1, 365));
   });
 
   router.get("/api/v1/admin/fingerprint", async (req, res) => {

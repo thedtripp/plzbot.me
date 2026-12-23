@@ -231,6 +231,13 @@ Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DA
   further visit with the same fingerprint costs about 150 bytes plus indexes. A full browser
   fingerprint is larger because it adds the browser signals, and browsers tend to be distinct, so
   the saving is mostly on bots and scrapers. On the first 131 real records, 57 were distinct.
+- **Export:** "Download all" on `/admin` (`GET /api/v1/admin/export?days=N`, same password, up to
+  365 days) streams every stored visit in the time range as one JSON file: `rows` (the list fields,
+  including `seen_at`, `ip` and `ua`) and `details` (each distinct fingerprint's document once, on
+  its newest visit in the range; `fingerprint` joins a row to it). It holds visitors' raw IP
+  addresses, so keep it private. agent-fingerprints' `tools/import_plzbot.py` reads it as it is.
+  `agent-fingerprints-api audit` reads one JSON object per line, so give it the rows:
+  `jq -c '.rows[]' export.json | agent-fingerprints-api audit --format json --time-field seen_at -`.
 - **Visitors' secrets** (cookies, `Authorization`, API keys, query-string tokens) are redacted
   before saving; see "Secrets in visitors' requests" above. `target` is stored redacted.
 - **Secrets:** the connection string lives only in the environment (`.env` on the VM, which is
