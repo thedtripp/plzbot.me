@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { FingerprintStore } from "./storage/postgres.js";
+import { TRAFFIC_SOURCE_JOIN } from "./storage/trafficSource.js";
 
 /**
  * The full export behind GET /api/v1/admin/export: every stored visit in the window ("rows", the
@@ -15,12 +16,13 @@ import type { FingerprintStore } from "./storage/postgres.js";
 const ROW_BATCH = 1000;
 const DOC_BATCH = 25;
 
-/** Per-visit columns shared by the admin reports and the export; needs `visits v JOIN fingerprint_docs d`. */
-export const VISIT_COLUMNS = `v.id, v.seen_at, v.kind, host(v.client_ip) AS ip, d.ja4, v.hostname, v.host, v.target, v.fingerprint,
+/** Per-visit columns shared by the admin reports and the export, for use with VISIT_FROM. */
+export const VISIT_COLUMNS = `v.id, v.seen_at, v.kind, host(v.client_ip) AS ip, d.ja4, v.hostname, v.host, v.target, v.referrer, src.source, src.medium, src.campaign, src.source_type, v.fingerprint,
     (SELECT o->>'raw' FROM jsonb_array_elements(d.doc->'server'->'http') o WHERE o->>'id' = 'http.headers.user_agent' LIMIT 1) AS ua,
     (SELECT x->'value'->>'name' FROM jsonb_array_elements(d.doc->'derived') x WHERE x->>'id' = 'derived.client_signature' LIMIT 1) AS agent,
     (SELECT x->'value'->>'category' FROM jsonb_array_elements(d.doc->'derived') x WHERE x->>'id' = 'derived.client_signature' LIMIT 1) AS agent_category,
     CASE WHEN jsonb_typeof(d.doc->'interpretation'->'assessments') = 'array' THEN d.doc->'interpretation'->'assessments' ELSE '[]'::jsonb END AS assessments`;
+export const VISIT_FROM = `FROM visits v JOIN fingerprint_docs d ON d.hash = v.fingerprint ${TRAFFIC_SOURCE_JOIN}`;
 
 interface ExportRow {
   id: string;
@@ -56,8 +58,8 @@ export async function streamExport(store: FingerprintStore, res: ServerResponse,
 
   const nextRows = (after: ExportRow | undefined) =>
     store.query<ExportRow>(
-      `SELECT id, seen_at, kind, ip, hostname, host, target, ja4, ua, agent, agent_category, jsonb_array_length(assessments)::int AS rules, fingerprint, seen_at::text AS cursor
-       FROM (SELECT ${VISIT_COLUMNS} FROM visits v JOIN fingerprint_docs d ON d.hash = v.fingerprint
+      `SELECT id, seen_at, kind, ip, hostname, host, target, referrer, source, medium, campaign, source_type, ja4, ua, agent, agent_category, jsonb_array_length(assessments)::int AS rules, fingerprint, seen_at::text AS cursor
+       FROM (SELECT ${VISIT_COLUMNS} ${VISIT_FROM}
              WHERE v.seen_at >= $1::timestamptz AND v.seen_at <= $2::timestamptz ${after ? "AND (v.seen_at, v.id) < ($4::timestamptz, $5::uuid)" : ""}
              ORDER BY v.seen_at DESC, v.id DESC LIMIT $3) r
        ORDER BY r.seen_at DESC, r.id DESC`,

@@ -8,7 +8,7 @@ import type { RuntimeConfig } from "./runtime/config.js";
 import { getRequestContext } from "./runtime/requestContext.js";
 import { PUBLIC_DIR } from "./runtime/paths.js";
 import type { FingerprintStore } from "./storage/postgres.js";
-import { streamExport, VISIT_COLUMNS } from "./adminExport.js";
+import { streamExport, VISIT_COLUMNS, VISIT_FROM } from "./adminExport.js";
 
 /**
  * Private analysis page over the stored fingerprints: GET /admin (HTML) and
@@ -77,7 +77,7 @@ function gate(req: IncomingMessage, res: ServerResponse, config: RuntimeConfig):
 const RECENT = `
 WITH recent AS (
   SELECT ${VISIT_COLUMNS}
-  FROM visits v JOIN fingerprint_docs d ON d.hash = v.fingerprint
+  ${VISIT_FROM}
   WHERE v.seen_at >= now() - make_interval(days => $1)
 )`;
 
@@ -111,7 +111,7 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
   router.get("/api/v1/admin/overview", async (req, res) => {
     if (!gate(req, res, config) || !needStore(store, res)) return;
     const days = intParam(new URL(req.url ?? "", "http://x").searchParams.get("days"), 7, 1, 365);
-    const [totals, daily, topJa4, topAgents, topIps, rules, notSavedByTier, notSavedIps] = await Promise.all([
+    const [totals, daily, topJa4, topAgents, topIps, rules, sources, notSavedByTier, notSavedIps] = await Promise.all([
       store.query(
         `SELECT (SELECT count(*)::int FROM visits) AS all_time,
                 (SELECT count(*)::int FROM fingerprint_docs) AS distinct_all_time,
@@ -142,6 +142,18 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
          FROM recent, jsonb_array_elements(assessments) a GROUP BY 1, 2 ORDER BY n DESC LIMIT 20`,
         [days],
       ),
+      // Per source: how many visits an assessment ties to automation or a self-identified non-browser
+      // client, and how many are a browser's own JavaScript submission with no such assessment.
+      store.query(
+        `${RECENT}, judged AS (
+           SELECT *, EXISTS (SELECT 1 FROM jsonb_array_elements(assessments) a WHERE a->>'id' LIKE 'automation.%' OR a->>'id' LIKE 'agent.%') AS automated FROM recent
+         )
+         SELECT source_type, source, medium, campaign, count(*)::int AS n, count(DISTINCT ip)::int AS ips,
+                count(*) FILTER (WHERE automated)::int AS automated,
+                count(*) FILTER (WHERE kind = 'client_submit' AND NOT automated)::int AS browser
+         FROM judged GROUP BY 1, 2, 3, 4 ORDER BY (source_type IS NULL), n DESC, source, medium, campaign LIMIT 30`,
+        [days],
+      ),
       // Records that were counted but not saved because of a rate limit (see storage/rateLimit.ts).
       store.query(
         `SELECT tier, sum(n)::int AS n FROM suppressed_fingerprints
@@ -155,7 +167,7 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
         [days],
       ),
     ]);
-    send(res, 200, { days, totals: totals[0], daily, topJa4, topAgents, topIps, rules, notSaved: { byTier: notSavedByTier, topIps: notSavedIps } });
+    send(res, 200, { days, totals: totals[0], daily, topJa4, topAgents, topIps, rules, sources, notSaved: { byTier: notSavedByTier, topIps: notSavedIps } });
   });
 
   router.get("/api/v1/admin/fingerprints", async (req, res) => {
@@ -183,13 +195,18 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
     if (agent) add((i) => `agent = $${i}`, agent);
     const target = q.get("target");
     if (target) add((i) => `target = $${i}`, target); // exact match, e.g. "/?probe=<nonce>"
+    // Tags are compared the way they are reported: lowercase.
+    for (const name of ["source", "medium", "campaign"] as const) {
+      const v = q.get(name);
+      if (v) add((i) => `${name} = $${i}`, v.toLowerCase());
+    }
     const host = q.get("host");
     if (host) add((i) => `hostname ILIKE '%' || $${i} || '%' ESCAPE '\\'`, host.replace(/[\\%_]/g, "\\$&"));
     const text = q.get("q");
     if (text) add((i) => `ua ILIKE '%' || $${i} || '%' ESCAPE '\\'`, text.replace(/[\\%_]/g, "\\$&"));
     params.push(limit + 1, offset);
     const rows = await store.query(
-      `${RECENT} SELECT id, seen_at, kind, ip, hostname, host, target, ja4, ua, agent, agent_category, jsonb_array_length(assessments)::int AS rules
+      `${RECENT} SELECT id, seen_at, kind, ip, hostname, host, target, referrer, source, medium, campaign, source_type, ja4, ua, agent, agent_category, jsonb_array_length(assessments)::int AS rules
        FROM recent ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY seen_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,
     );
@@ -208,7 +225,7 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
     // The visit's own details, plus the shared fingerprint document and how many visits share it.
     // (doc is the full record of the FIRST visit with this fingerprint, so its per-request values may differ from this visit's.)
     const rows = await store.query(
-      `SELECT v.id, v.seen_at, v.kind, host(v.client_ip) AS ip, v.hostname, v.host, v.target, v.fingerprint,
+      `SELECT v.id, v.seen_at, v.kind, host(v.client_ip) AS ip, v.hostname, v.host, v.target, v.referrer, v.fingerprint,
               (SELECT count(*)::int FROM visits WHERE fingerprint = v.fingerprint) AS visits_with_this_fingerprint, d.doc
        FROM visits v JOIN fingerprint_docs d ON d.hash = v.fingerprint WHERE v.id = $1`,
       [id],

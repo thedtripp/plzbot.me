@@ -199,8 +199,8 @@ Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DA
   per-request values (that visit's Host header, IP, ports) are not meaningful for other visits.
   Table `visits` holds one small row (about 150 bytes) per request: `id` (the record's
   `fingerprintId`), `seen_at`, `kind`, `client_ip` (`inet`, raw), `hostname` (reverse DNS of the
-  IP), `host` (the Host header the visitor sent; visitor-chosen, so unverified), `target`, and
-  `fingerprint` (the hash). Everything else is queryable through the jsonb, for example
+  IP), `host` (the Host header the visitor sent; visitor-chosen, so unverified), `target`,
+  `referrer` (the Referer, redacted; NULL on visits before December 2026) and `fingerprint` (the hash). Everything else is queryable through the jsonb, for example
   `doc->'request'->>'httpVersion'`. Tables are created automatically at startup.
 - **What "the same fingerprint" means** (`fingerprintHash` in `dedupe.ts`): a SHA-256 over the
   JA4 and negotiated TLS protocol/cipher/ALPN, the HTTP headers and their order, the HTTP/2
@@ -231,6 +231,9 @@ Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DA
   further visit with the same fingerprint costs about 150 bytes plus indexes. A full browser
   fingerprint is larger because it adds the browser signals, and browsers tend to be distinct, so
   the saving is mostly on bots and scrapers. On the first 131 real records, 57 were distinct.
+- **Traffic sources** (`src/server/storage/trafficSource.ts`): `/admin` groups visits by
+  `utm_source`, `utm_medium` and `utm_campaign`, or by referring site when there is no tag, next to
+  how many look automated. See [TRAFFIC_SOURCES.md](TRAFFIC_SOURCES.md) for the links to post.
 - **Export:** "Download all" on `/admin` (`GET /api/v1/admin/export?days=N`, same password, up to
   365 days) streams every stored visit in the time range as one JSON file: `rows` (the list fields,
   including `seen_at`, `ip` and `ua`) and `details` (each distinct fingerprint's document once, on
