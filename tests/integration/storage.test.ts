@@ -32,7 +32,7 @@ describe.skipIf(!DB_URL)("fingerprint storage (Postgres)", () => {
   let port: number;
 
   beforeAll(async () => {
-    const config = loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL });
+    const config = loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL, PLZBOT_STORE_FLUSH_MINUTES: "0" });
     store = createStore(config, () => {})!;
     db = new pg.Pool({ connectionString: DB_URL, max: 2 });
     await resetStoreTables(db);

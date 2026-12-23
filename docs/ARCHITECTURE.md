@@ -215,17 +215,22 @@ Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DA
   `fingerprints_legacy`. Nothing is deleted, and the copy is repeatable if interrupted. Rolling
   back to an older release would create a new, empty `fingerprints` table; the data stays in
   `visits`, `fingerprint_docs` and `fingerprints_legacy`.
-- **Writes never block a request.** Each insert is fire-and-forget; a failed insert is logged and
-  that record is lost. There is no queue, retry or retention: records are kept forever, and a
-  full or unreachable database fails silently apart from the log line. Adding observability for
-  this is planned.
+- **Writes never block a request, and are batched.** Visits wait in memory and are written together
+  every 30 minutes (`PLZBOT_STORE_FLUSH_MINUTES`), or sooner once 250 are waiting. Each write keeps
+  a serverless database (Neon) awake, and billed, for at least 5 minutes, so writing visits one by
+  one could keep it awake all month. Every admin query and a normal shutdown write what is waiting
+  first; a crash loses it. Anything that reads the database directly, such as the crawler harvest,
+  can be up to 30 minutes behind.
+- **When the database is unreachable,** up to 1,000 visits wait and are written once it is back;
+  later ones are dropped, with a log line. Restarting the server during an outage loses the
+  waiting ones. A visit the database rejects is logged and skipped. Records are kept forever.
 - **Rate limits on saving** (`src/server/storage/rateLimit.ts`). Visitors always get their normal
   response; only the saving is limited. Per visitor (an IPv4 address, or an IPv6 /64), at most 10
   records per minute (*fast*), 30 per hour (*medium*) and 100 per day (*slow*) are saved, and a
   record must be under all three. Past a limit it is counted, not stored, in the table
   `suppressed_fingerprints` (per hour, IP and tier), which the admin page shows. A fifth tier,
-  *size*, stops saving visits while `visits` plus `fingerprint_docs` are over 800 MB (checked every
-  5 minutes), so a flood from many addresses cannot fill a small free database. Limits are kept in
+  *size*, stops saving visits while `visits` plus `fingerprint_docs` are over 800 MB (checked at
+  startup, then after a write, at most hourly), so a flood from many addresses cannot fill a small free database. Limits are kept in
   memory per process and reset on restart. Settings: `PLZBOT_STORE_LIMIT_PER_MINUTE`, `_PER_HOUR`,
   `_PER_DAY` (0 disables a tier) and `PLZBOT_STORE_MAX_TABLE_MB`.
 - **Size:** a new distinct server-only fingerprint costs about 8 KB (compressed jsonb) once; each
