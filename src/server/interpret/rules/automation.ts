@@ -93,14 +93,15 @@ export function automationRules(fp: Fingerprint): Assessment[] {
   if (control?.instrumentation === "detected") {
     const tools = control.probableTools;
     const overridden = control.signals.some((s) => s.observationId === "browser.automation.webdriver_overridden");
+    // Not "automation": a person with a privacy extension can trip these, so they must not count as automated.
     out.push({
-      id: "automation.instrumented_page",
-      category: "automation",
+      id: "instrumentation.page_modified",
+      category: "general",
       title: tools.length > 0 ? `Page instrumented, probably by ${tools.join(", ")}` : "navigator.webdriver was replaced by a script",
       statement: [
-        overridden ? "The browser's own navigator.webdriver property was replaced, which automation tools do to hide themselves." : "",
+        overridden ? "The browser's own navigator.webdriver property was replaced, which automation tools do to hide themselves and some privacy extensions do too." : "",
         tools.length > 0 ? `Names that ${tools.join(" and ")} leave on the page were found; the tool is a guess, because any script can create them.` : "",
-        "This is a heuristic: a privacy extension or a page test could have the same effect.",
+        "This is a heuristic, and not by itself evidence of automation.",
       ].filter(Boolean).join(" "),
       confidence: "medium",
       evidence: {

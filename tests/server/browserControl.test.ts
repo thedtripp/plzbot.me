@@ -54,10 +54,12 @@ describe("browser control", () => {
     ]);
   });
 
-  it("flags a replaced navigator.webdriver as a heuristic", () => {
+  it("flags a replaced navigator.webdriver as a heuristic, not as automation", () => {
     const v = { ...clean, webdriver_overridden: true };
     expect(control(v)).toMatchObject({ automation: "not_detected", instrumentation: "detected", conclusion: "instrumentation" });
-    expect(assess(v).find((a) => a.id === "automation.instrumented_page")?.confidence).toBe("medium");
+    expect(assess(v).find((a) => a.id === "instrumentation.page_modified")).toMatchObject({ category: "general", confidence: "medium" });
+    expect(automationIds(assess({ ...v, console_inspector: true }))).toEqual([]);
+    expect(assess(v).filter((a) => a.id.startsWith("automation."))).toEqual([]);
   });
 
   it("does not turn unsupported, missing or made-up values into findings", () => {

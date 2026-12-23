@@ -30,7 +30,8 @@ repeats the main cases in the installed Chromium, so run it after an update.
 | Raw DevTools Protocol, `Runtime` enabled | no | yes | none |
 | Raw DevTools Protocol, only `Page`, `Console`, `Log`, `Network` or `Debugger` | no | no | none |
 
-`webdriver_overridden` fires when a script replaces `navigator.webdriver`.
+`webdriver_overridden` fires when a script replaces `navigator.webdriver`. Some privacy extensions do
+that, so it is reported as instrumentation and never counted as automation.
 
 ## What a page cannot see
 

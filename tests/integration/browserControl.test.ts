@@ -135,6 +135,14 @@ describe.concurrent("browser control in real Chromium", () => {
           await p.addInitScript(() => Object.defineProperty(navigator, "webdriver", { get: () => false }));
         }),
       ).toMatchObject({ automation: "not_detected", instrumentation: "detected", conclusion: "instrumentation", probableTools: ["Playwright"] });
+      expect(
+        await visit(plain, "deleted", (p) =>
+          p.addInitScript(() => {
+            delete (Navigator.prototype as any).webdriver;
+            Object.defineProperty(navigator, "webdriver", { value: false });
+          }),
+        ),
+      ).toMatchObject({ automation: "not_detected", instrumentation: "detected", conclusion: "instrumentation" });
     } finally {
       await plain.close();
       await hidden.close();

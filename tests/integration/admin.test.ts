@@ -213,7 +213,7 @@ describe.skipIf(!DB_URL)("admin data endpoints (Postgres)", () => {
   it("reports and filters visits by utm tag and referring site, beside the automation assessments", async () => {
     await store.query("TRUNCATE visits, fingerprint_docs");
     const doc = (ids: string[]) => JSON.stringify({ server: { http: [] }, derived: [], interpretation: { assessments: ids.map((id) => ({ id, confidence: "high" })) } });
-    await store.query("INSERT INTO fingerprint_docs (hash, first_seen, doc) VALUES ('clean', now(), $1), ('bot', now(), $2)", [doc(["identifiability.x"]), doc(["automation.non_browser_ua"])]);
+    await store.query("INSERT INTO fingerprint_docs (hash, first_seen, doc) VALUES ('clean', now(), $1), ('bot', now(), $2)", [doc(["identifiability.x", "agent.embedded_browser", "instrumentation.page_modified", "inspector.console_attached"]), doc(["automation.non_browser_ua"])]);
     const site = "plz.example";
     const visit = (print: string, kind: string, target: string, referrer: string | null) =>
       store.query(

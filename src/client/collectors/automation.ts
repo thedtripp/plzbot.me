@@ -128,8 +128,9 @@ export function collectAutomation(): Observation[] {
       "browser.automation.webdriver_overridden",
       "browser.automation",
       "property_descriptor",
-      () => "webdriver" in Navigator.prototype,
+      () => "webdriver" in navigator,
       () => {
+        // The real property lives on the prototype, so one on the object itself was put there.
         if (Object.prototype.hasOwnProperty.call(navigator, "webdriver")) return true;
         const get = Object.getOwnPropertyDescriptor(Navigator.prototype, "webdriver")?.get;
         return !get || !Function.prototype.toString.call(get).includes("[native code]");
