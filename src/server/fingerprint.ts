@@ -14,6 +14,7 @@ import { collectHttp } from "./collectors/http.js";
 import { collectHttp2 } from "./collectors/http2.js";
 import { collectTls } from "./collectors/tls.js";
 import { collectClientHints } from "./collectors/clientHints.js";
+import { deriveBrowserControl } from "./derive/browserControl.js";
 import { deriveTls } from "./derive/tlsDerived.js";
 import { deriveUserAgent } from "./derive/uaDerived.js";
 import { runInterpretation } from "./interpret/engine.js";
@@ -122,7 +123,7 @@ export async function buildFingerprint(
     request,
     server,
     client,
-    derived,
+    derived: [...derived, ...deriveBrowserControl(client)],
     interpretation: { assessments: [] },
   };
 

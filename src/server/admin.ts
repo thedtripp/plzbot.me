@@ -146,7 +146,7 @@ export function registerAdminRoutes(router: Router, config: RuntimeConfig, store
       // client, and how many are a browser's own JavaScript submission with no such assessment.
       store.query(
         `${RECENT}, judged AS (
-           SELECT *, EXISTS (SELECT 1 FROM jsonb_array_elements(assessments) a WHERE a->>'id' LIKE 'automation.%' OR a->>'id' LIKE 'agent.%') AS automated FROM recent
+           SELECT *, EXISTS (SELECT 1 FROM jsonb_array_elements(assessments) a WHERE a->>'id' LIKE 'automation.%' OR (a->>'id' LIKE 'agent.%' AND a->>'id' <> 'agent.embedded_browser')) AS automated FROM recent
          )
          SELECT source_type, source, medium, campaign, count(*)::int AS n, count(DISTINCT ip)::int AS ips,
                 count(*) FILTER (WHERE automated)::int AS automated,

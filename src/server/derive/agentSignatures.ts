@@ -18,7 +18,8 @@ import type { DerivedAttribute, Observation } from "../../shared/schema/types.js
  *   http_library         — programming-language HTTP clients (requests, Go net/http, undici…)
  *   cli_tool             — curl, wget, httpie, …
  *   api_client           — Postman, Insomnia, …
- *   headless_browser     — HeadlessChrome, PhantomJS, Lightpanda, Electron
+ *   headless_browser     — HeadlessChrome, PhantomJS, Lightpanda
+ *   embedded_browser     — Electron: a desktop app's own browser window, such as VS Code's, used by a person
  *   scraping_framework   — Scrapy, …
  */
 export type AgentCategory =
@@ -33,6 +34,7 @@ export type AgentCategory =
   | "cli_tool"
   | "api_client"
   | "headless_browser"
+  | "embedded_browser"
   | "scraping_framework";
 
 export interface AgentSignature {
@@ -110,7 +112,7 @@ export const AGENT_SIGNATURES: AgentSignature[] = [
   { pattern: /\bHeadlessChrome\//i, name: "HeadlessChrome", vendor: "Chromium project", category: "headless_browser", docs: "https://developer.chrome.com/docs/chromium/headless" },
   { pattern: /\bPhantomJS\b/i, name: "PhantomJS", vendor: "PhantomJS (discontinued)", category: "headless_browser" },
   { pattern: /\bLightpanda\b/i, name: "Lightpanda", vendor: "Lightpanda", category: "headless_browser" },
-  { pattern: /\bElectron\//i, name: "Electron", vendor: "OpenJS Foundation", category: "headless_browser" },
+  { pattern: /\bElectron\//i, name: "Electron", vendor: "OpenJS Foundation", category: "embedded_browser" },
   // --- scraping frameworks
   { pattern: /\bScrapy\//i, name: "Scrapy", vendor: "Zyte", category: "scraping_framework" },
   { pattern: /\bcolly\b/i, name: "Colly", vendor: "gocolly", category: "scraping_framework" },

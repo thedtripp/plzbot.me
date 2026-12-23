@@ -1,4 +1,5 @@
 import type { Assessment, Fingerprint } from "../../../shared/schema/types.js";
+import type { BrowserControl } from "../../derive/browserControl.js";
 import { derivedValue, findObservation, observedValue } from "../lookup.js";
 
 const NON_BROWSER_CLIENT_TOKENS = new Set([
@@ -85,6 +86,42 @@ export function automationRules(fp: Fingerprint): Assessment[] {
       references: [
         { title: "WebDriver spec: navigator.webdriver", url: "https://www.w3.org/TR/webdriver2/#interface" },
       ],
+    });
+  }
+
+  const control = derivedValue<BrowserControl>(fp, "derived.browser_control");
+  if (control?.instrumentation === "detected") {
+    const tools = control.probableTools;
+    const overridden = control.signals.some((s) => s.observationId === "browser.automation.webdriver_overridden");
+    // Not "automation": a person with a privacy extension can trip these, so they must not count as automated.
+    out.push({
+      id: "instrumentation.page_modified",
+      category: "general",
+      title: tools.length > 0 ? `Page instrumented, probably by ${tools.join(", ")}` : "navigator.webdriver was replaced by a script",
+      statement: [
+        overridden ? "The browser's own navigator.webdriver property was replaced, which automation tools do to hide themselves and some privacy extensions do too." : "",
+        tools.length > 0 ? `Names that ${tools.join(" and ")} leave on the page were found; the tool is a guess, because any script can create them.` : "",
+        "This is a heuristic, and not by itself evidence of automation.",
+      ].filter(Boolean).join(" "),
+      confidence: "medium",
+      evidence: {
+        observationIds: control.signals.filter((s) => s.indicates === "instrumentation").map((s) => s.observationId),
+        derivedIds: ["derived.browser_control"],
+      },
+    });
+  }
+  if (control?.inspectorAttached === "detected") {
+    out.push({
+      id: "inspector.console_attached",
+      category: "general",
+      title: "Something is attached to this page's console",
+      statement: `Logging an error made the browser format it at once, which it does only when a console client is connected. ${
+        control.automation === "detected"
+          ? "With navigator.webdriver also true, that is most likely the automation tool."
+          : "That is either open developer tools or an automation tool; a page cannot tell which, so this alone is not evidence of automation."
+      }`,
+      confidence: "high",
+      evidence: { observationIds: ["browser.automation.console_inspector"], derivedIds: ["derived.browser_control"] },
     });
   }
 

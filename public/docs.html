@@ -73,6 +73,8 @@
         <li><strong>navigator.webdriver</strong> — the WebDriver specification requires automation-controlled browsers to set this to <code>true</code>. First-party (from the browser engine itself), harder to spoof than a header, but not impossible.</li>
         <li><strong>User-Agent tokens</strong> — strings like <code>HeadlessChrome</code>, <code>Puppeteer</code>, <code>Selenium</code>, or a non-browser library name (<code>curl</code>, <code>python-requests</code>). Trivially spoofable on its own.</li>
         <li><strong>Missing expected headers</strong> — a User-Agent claiming a modern Chromium browser that never sends Client Hints or Fetch Metadata headers is inconsistent with how real Chromium behaves.</li>
+        <li><strong>Attached console</strong> — logging an error makes the browser format it at once only when something is connected to the console: an automation tool, or your own developer tools. It is reported as "something is attached", never as automation by itself.</li>
+        <li><strong>Replaced webdriver flag</strong> — a script that overwrites <code>navigator.webdriver</code> to hide automation leaves the replacement visible. A heuristic: privacy extensions can do the same.</li>
         <li><strong>Environment markers</strong> — leftover globals from some automation tooling (e.g. certain Selenium/PhantomJS integrations), permission-state inconsistencies documented in public headless-detection research, zero-length plugin/language lists, etc.</li>
       </ul>
       <p>The <a href="/">fingerprint page</a> reports each of these as separate, hedged assessments with an explicit confidence level and the exact evidence cited — never a single "bot: yes/no" verdict.</p>
