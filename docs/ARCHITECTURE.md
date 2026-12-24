@@ -253,4 +253,5 @@ Code: `src/server/storage/postgres.ts`. Enabled by `PLZBOT_DATABASE_URL` (or `DA
   gitignored). It is never logged or returned by an endpoint.
 - **Tests:** the database tests (`storage`, `dedupe`, `ratelimit`, `admin`) run only when
   `PLZBOT_TEST_DATABASE_URL` points at a throwaway Postgres (they truncate and drop the storage
-  tables). The hashing rules are covered without a database in `tests/server/dedupe.test.ts`.
+  tables, in a database per test worker that the run creates there, so the user needs
+  permission to create databases). The hashing rules are covered without a database in `tests/server/dedupe.test.ts`.
