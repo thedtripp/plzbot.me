@@ -136,7 +136,7 @@ export function summaryMarkdown(result: HarvestResult, meta: OutputMeta): string
     `Verified by: ${result.verifySource}. Dataset commit: ${meta.datasetCommit ?? "unknown"}.`,
     `Fingerprints scanned: ${s.fingerprintsScanned}. Claiming a crawler: ${s.fingerprintsClaimingCrawler}.`,
     `Claimed visits: ${s.claimedVisits}. Verified: ${s.verifiedVisits}. Checks made: ${s.checksMade}.`,
-    ...(meta.unreadableSnapshots ? [`IP feed snapshots that could not be read: ${meta.unreadableSnapshots}. Some real visits may be missing.`] : []),
+    ...(meta.unreadableSnapshots ? [`IP feed snapshots that could not be read: ${meta.unreadableSnapshots}. Those feeds were not used, so some real visits may be missing.`] : []),
     "",
     "| Agent | JA4 | New JA4 | HTTP/2 fingerprint | HTTP | Visits | Networks | First seen | Last seen | Verified by |",
     "| --- | --- | --- | --- | --- | ---: | ---: | --- | --- | --- |",

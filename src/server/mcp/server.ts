@@ -329,7 +329,7 @@ function plain(res: ServerResponse, status: number, message: string, headers: Re
 }
 
 /** Converts the Node request (HTTP/1.1 or HTTP/2 compat) into a web Request the SDK understands. Also returns the body text: the route sniffs it for initialize handshakes before the SDK sees it. */
-async function toWebRequest(req: IncomingMessage, config: RuntimeConfig): Promise<{ request: Request; body: string | undefined } | null> {
+async function toWebRequest(req: IncomingMessage, config: RuntimeConfig): Promise<{ request: Request; body: string | undefined } | "too large" | "bad address"> {
   const host = (req.headers.host ?? (req.headers[":authority"] as string | undefined) ?? "localhost").replace(/[^A-Za-z0-9.:[\]-]/g, "");
   const scheme = config.mode === "tls" ? "https" : "http";
   const headers = new Headers();
@@ -337,14 +337,17 @@ async function toWebRequest(req: IncomingMessage, config: RuntimeConfig): Promis
     if (name.startsWith(":") || ["host", "connection", "keep-alive", "transfer-encoding", "upgrade"].includes(name) || value === undefined) continue;
     for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v);
   }
+  // Checked here because Request's own error quotes the whole URL, which would then be logged.
+  const url = `${scheme}://${host}${req.url ?? "/mcp"}`;
+  if (!URL.canParse(url)) return "bad address";
   const method = (req.method ?? "GET").toUpperCase();
   let body: string | undefined;
   if (method === "POST") {
     const b = await readBody(req);
-    if (b === null) return null;
+    if (b === null) return "too large";
     body = b.toString("utf8"); // MCP bodies are JSON text
   }
-  return { request: new Request(`${scheme}://${host}${req.url ?? "/mcp"}`, { method, headers, body }), body };
+  return { request: new Request(url, { method, headers, body }), body };
 }
 
 async function sendWebResponse(webRes: Response, req: IncomingMessage, res: ServerResponse, extraHeaders: Record<string, string> = {}): Promise<void> {
@@ -372,7 +375,8 @@ export function mcpRoute(baseDeps: Deps) {
     const retryAfter = rateLimited(limiterKey(getRequestContext(req, deps.config).clientIp));
     if (retryAfter !== null) return plain(res, 429, "Too many requests", { "retry-after": String(retryAfter) });
     const converted = await toWebRequest(req, deps.config);
-    if (!converted) return plain(res, 413, "Request body too large");
+    if (converted === "too large") return plain(res, 413, "Request body too large");
+    if (converted === "bad address") return plain(res, 400, "Bad request");
     // Collection: an initialize handshake is a specimen. Capture it (declared identity joined with
     // this connection's own fingerprint) before the SDK answers and discards it. A capture failure
     // must never break the MCP response, so it is caught and logged, never thrown.

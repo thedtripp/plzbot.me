@@ -116,8 +116,10 @@ export class LocalVerifier implements Verifier {
     const reasons: string[] = [];
 
     if (rule.hasIpFeed) {
-      const snaps = this.feeds?.snapshots(rule.id) ?? [];
-      if (snaps.length === 0) {
+      const snaps = this.feeds ? this.feeds.snapshots(rule.id) : [];
+      if (snaps === null) {
+        reasons.push("ip_feed_unreadable");
+      } else if (snaps.length === 0) {
         reasons.push(this.feeds ? "ip_feed_no_snapshot" : "ip_feed_not_loaded");
       } else if (snaps.every((prefixes) => prefixes.some((p) => prefixContains(p, ip)))) {
         // In every snapshot the dataset holds, so in the feed whenever the visit happened.

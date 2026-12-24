@@ -116,6 +116,19 @@ describe("local verification", () => {
     expect(await v.verify(gptbot, "20.10.0.1")).toMatchObject({ verified: false, reason: "ip_feed_fail" });
   });
 
+  it("does not verify by IP feed while one of the feed's snapshots can't be read", async () => {
+    const ds = fakeDataset();
+    const second = "data/ip-snapshots/openai-gptbot-2026-11-01.json";
+    fs.writeFileSync(path.join(ds, "data", "ip-history.json"), JSON.stringify({ feeds: { "openai-gptbot": [{ file: second }] } }));
+    const gptbot = rulesFromRecords(JSON.parse(fs.readFileSync(path.join(ds, "data", "agents.json"), "utf8"))).find((r) => r.id === "openai-gptbot")!;
+    const verify = () => new LocalVerifier(new FeedSnapshots(ds), fakeResolver()).verify(gptbot, IP.gptbot);
+    // The address is in one snapshot only.
+    fs.writeFileSync(path.join(ds, second), JSON.stringify({ prefixes: [{ ipv4Prefix: "30.1.0.0/16" }] }));
+    expect(await verify()).toMatchObject({ verified: false, reason: "ip_feed_fail" });
+    fs.writeFileSync(path.join(ds, second), "{");
+    expect(await verify()).toMatchObject({ verified: false, reason: "ip_feed_unreadable" });
+  });
+
   it("counts the snapshots it could not read, and the summary says so", async () => {
     const ds = fakeDataset();
     fs.writeFileSync(path.join(ds, "data", "ip-snapshots", "openai-gptbot-2026-11-28.json"), "{");

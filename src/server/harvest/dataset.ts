@@ -92,17 +92,18 @@ const tooBroad = (p: Prefix) => (p.version === 4 ? p.bits < 16 : p.bits < 32);
  * its current snapshot_file. Each snapshot is a list of prefixes.
  */
 export class FeedSnapshots {
-  private readonly cache = new Map<string, Prefix[][]>();
+  private readonly cache = new Map<string, Prefix[][] | null>();
   private history: Json | null = null;
   private records: Map<string, Json> | null = null;
-  /** Snapshot files that could not be read. A real crawler may fail verification because of one. */
+  /** Snapshot files that could not be read. Their records are not verified by IP feed. */
   readonly unreadable = new Set<string>();
 
   constructor(private readonly datasetDir: string) {}
 
-  snapshots(recordId: string): Prefix[][] {
+  /** Null if any of the record's snapshots can't be read: an address must be in every one to pass. */
+  snapshots(recordId: string): Prefix[][] | null {
     const hit = this.cache.get(recordId);
-    if (hit) return hit;
+    if (hit !== undefined) return hit;
     if (!this.history) {
       const p = path.join(this.datasetDir, "data", "ip-history.json");
       this.history = fs.existsSync(p) ? (JSON.parse(fs.readFileSync(p, "utf8")).feeds ?? {}) : {};
@@ -112,6 +113,7 @@ export class FeedSnapshots {
     const current = this.records.get(recordId)?.identity?.ip_ranges?.snapshot_file;
     if (current) files.add(current);
     const snaps: Prefix[][] = [];
+    let complete = true;
     for (const rel of [...files].sort()) {
       try {
         const doc = JSON.parse(fs.readFileSync(path.join(this.datasetDir, rel), "utf8"));
@@ -124,11 +126,12 @@ export class FeedSnapshots {
         }
         if (prefixes.length) snaps.push(prefixes);
       } catch {
-        // Skipped; the address then has fewer snapshots to pass.
         this.unreadable.add(rel);
+        complete = false;
       }
     }
-    this.cache.set(recordId, snaps);
-    return snaps;
+    const result = complete ? snaps : null;
+    this.cache.set(recordId, result);
+    return result;
   }
 }
