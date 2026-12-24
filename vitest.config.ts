@@ -1,4 +1,4 @@
 import { defineConfig } from "vitest/config";
 
-// The database-backed test files share one throwaway database and TRUNCATE it, so test files run one at a time.
-export default defineConfig({ test: { fileParallelism: false } });
+// Test files run side by side. The database-backed ones empty their tables, so each worker gets a database of its own.
+export default defineConfig({ test: { setupFiles: ["tests/helpers/workerDatabase.ts"] } });
