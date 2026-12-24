@@ -1,4 +1,5 @@
 import type { Confidence } from "../../shared/schema/types.js";
+import { describeErrorForLog } from "../privacy/redact.js";
 import type { BehaviorFeatures } from "./features.js";
 
 export type BehaviorVerdict = "likely_automated" | "likely_human" | "inconclusive" | "not_enough_interaction";
@@ -200,14 +201,21 @@ const RULES: Rule[] = [
   },
 ];
 
+/** Rules that have thrown since the server started: each is logged once, not once per visitor. */
+const brokenRules = new Set<number>();
+
 export function assess(features: BehaviorFeatures): BehaviorAssessment {
   const evidence: BehaviorEvidence[] = [];
-  for (const rule of RULES) {
+  for (const [i, rule] of RULES.entries()) {
     try {
       const e = rule(features);
       if (e) evidence.push(e);
-    } catch {
+    } catch (err) {
       // a broken rule must not take down the whole verdict
+      if (!brokenRules.has(i)) {
+        brokenRules.add(i);
+        console.error(`Behavior rule ${i + 1} of ${RULES.length} is broken and not counted: ${describeErrorForLog(err)}`);
+      }
     }
   }
   const sumFor = (d: BehaviorEvidence["direction"]) => evidence.filter((e) => e.direction === d).reduce((s, e) => s + e.weight, 0);

@@ -9,7 +9,7 @@ import { CRAWLERS } from "../../src/server/harvest/crawlers.js";
 import { ClaimMatcher } from "../../src/server/harvest/claims.js";
 import { FeedSnapshots, parsePrefix, prefixContains, rulesFromRecords } from "../../src/server/harvest/dataset.js";
 import { harvest, networkKey, summarize } from "../../src/server/harvest/harvest.js";
-import { candidateFor, writeOutput } from "../../src/server/harvest/output.js";
+import { candidateFor, summaryMarkdown, writeOutput } from "../../src/server/harvest/output.js";
 import { ApiVerifier, LocalVerifier, underSuffix } from "../../src/server/harvest/verify.js";
 import { parseArgs } from "../../src/server/tools/harvestCrawlers.js";
 import type { CrawlerRule, Verifier } from "../../src/server/harvest/types.js";
@@ -114,6 +114,32 @@ describe("local verification", () => {
     expect(await v.verify(gptbot, IP.gptbot)).toMatchObject({ verified: true, method: "ip-feed" });
     // 20.10.0.1 is inside the /8 in the snapshot, which is too broad to verify anything.
     expect(await v.verify(gptbot, "20.10.0.1")).toMatchObject({ verified: false, reason: "ip_feed_fail" });
+  });
+
+  it("does not verify by IP feed while one of the feed's snapshots can't be read", async () => {
+    const ds = fakeDataset();
+    const second = "data/ip-snapshots/openai-gptbot-2026-11-01.json";
+    fs.writeFileSync(path.join(ds, "data", "ip-history.json"), JSON.stringify({ feeds: { "openai-gptbot": [{ file: second }] } }));
+    const gptbot = rulesFromRecords(JSON.parse(fs.readFileSync(path.join(ds, "data", "agents.json"), "utf8"))).find((r) => r.id === "openai-gptbot")!;
+    const verify = () => new LocalVerifier(new FeedSnapshots(ds), fakeResolver()).verify(gptbot, IP.gptbot);
+    // The address is in one snapshot only.
+    fs.writeFileSync(path.join(ds, second), JSON.stringify({ prefixes: [{ ipv4Prefix: "30.1.0.0/16" }] }));
+    expect(await verify()).toMatchObject({ verified: false, reason: "ip_feed_fail" });
+    fs.writeFileSync(path.join(ds, second), "{");
+    expect(await verify()).toMatchObject({ verified: false, reason: "ip_feed_unreadable" });
+  });
+
+  it("counts the snapshots it could not read, and the summary says so", async () => {
+    const ds = fakeDataset();
+    fs.writeFileSync(path.join(ds, "data", "ip-snapshots", "openai-gptbot-2026-11-28.json"), "{");
+    const feeds = new FeedSnapshots(ds);
+    const verifier = new LocalVerifier(feeds, fakeResolver());
+    const result = await harvest(memorySource(fixtureRows()), { rules: CRAWLERS, verifier });
+    expect(feeds.unreadable.size).toBe(1);
+    const meta = { harvestedOn: "2026-12-07", datasetCommit: null };
+    expect(summaryMarkdown(result, { ...meta, unreadableSnapshots: 1 })).toContain("could not be read: 1.");
+    expect(summaryMarkdown(result, { ...meta, unreadableSnapshots: 0 })).toBe(summaryMarkdown(result, meta));
+    expect(summaryMarkdown(result, meta)).not.toContain("could not be read");
   });
 
   it("matches prefixes and suffixes exactly", () => {

@@ -27,6 +27,8 @@ export interface OutputMeta {
   harvestedOn: string;
   /** Dataset commit the crawler table (or the API) came from. */
   datasetCommit: string | null;
+  /** IP feed snapshots in the dataset that could not be read. */
+  unreadableSnapshots?: number;
 }
 
 function tlsPatch(groups: CaptureGroup[]) {
@@ -134,6 +136,7 @@ export function summaryMarkdown(result: HarvestResult, meta: OutputMeta): string
     `Verified by: ${result.verifySource}. Dataset commit: ${meta.datasetCommit ?? "unknown"}.`,
     `Fingerprints scanned: ${s.fingerprintsScanned}. Claiming a crawler: ${s.fingerprintsClaimingCrawler}.`,
     `Claimed visits: ${s.claimedVisits}. Verified: ${s.verifiedVisits}. Checks made: ${s.checksMade}.`,
+    ...(meta.unreadableSnapshots ? [`IP feed snapshots that could not be read: ${meta.unreadableSnapshots}. Those feeds were not used, so some real visits may be missing.`] : []),
     "",
     "| Agent | JA4 | New JA4 | HTTP/2 fingerprint | HTTP | Visits | Networks | First seen | Last seen | Verified by |",
     "| --- | --- | --- | --- | --- | ---: | ---: | --- | --- | --- |",

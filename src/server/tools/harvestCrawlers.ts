@@ -88,11 +88,12 @@ async function main(): Promise<void> {
   const rules = args.dataset ? rulesFromRecords(readRecords(args.dataset)) : CRAWLERS;
   const api = args.local ? null : parseCheckApi(process.env);
   let verifier: Verifier;
+  const feeds = args.dataset && !api ? new FeedSnapshots(args.dataset) : null;
   if (api) {
     verifier = new ApiVerifier(api);
     console.log(`Verifying claims with the Agent Fingerprints API at ${api.baseUrl}.`);
   } else {
-    verifier = new LocalVerifier(args.dataset ? new FeedSnapshots(args.dataset) : null);
+    verifier = new LocalVerifier(feeds);
     console.log(
       args.dataset
         ? `Verifying claims here: IP feed snapshots from ${args.dataset}, then forward-confirmed reverse DNS (as of today).`
@@ -114,6 +115,7 @@ async function main(): Promise<void> {
     const meta = {
       harvestedOn: new Date().toISOString().slice(0, 10),
       datasetCommit: verifier instanceof ApiVerifier && verifier.datasetCommit ? verifier.datasetCommit : args.dataset ? null : DATASET_COMMIT,
+      unreadableSnapshots: feeds?.unreadable.size ?? 0,
     };
     if (args.dryRun) {
       console.log("\nDry run: nothing written.\n");
