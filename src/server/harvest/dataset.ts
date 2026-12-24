@@ -95,6 +95,8 @@ export class FeedSnapshots {
   private readonly cache = new Map<string, Prefix[][]>();
   private history: Json | null = null;
   private records: Map<string, Json> | null = null;
+  /** Snapshot files that could not be read. A real crawler may fail verification because of one. */
+  readonly unreadable = new Set<string>();
 
   constructor(private readonly datasetDir: string) {}
 
@@ -122,7 +124,8 @@ export class FeedSnapshots {
         }
         if (prefixes.length) snaps.push(prefixes);
       } catch {
-        // A missing or unreadable snapshot is skipped; the address then has fewer snapshots to pass.
+        // Skipped; the address then has fewer snapshots to pass.
+        this.unreadable.add(rel);
       }
     }
     this.cache.set(recordId, snaps);

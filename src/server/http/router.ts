@@ -14,6 +14,7 @@
  * both safer and less code than working around Express's incompatibility.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { describeErrorForLog } from "../privacy/redact.js";
 
 export type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 
@@ -53,10 +54,12 @@ export class Router {
           try {
             await route.handler(req, res);
           } catch (err) {
+            // The route's own path, never the request's URL: a visitor writes that.
+            console.error(`${route.method} ${route.path} failed: ${describeErrorForLog(err)}`);
             if (!res.headersSent) {
               res.statusCode = 500;
               res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify({ error: "Internal server error", detail: (err as Error).message }));
+              res.end(JSON.stringify({ error: "Internal server error" }));
             } else {
               res.destroy();
             }

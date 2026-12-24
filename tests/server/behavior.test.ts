@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { BehaviorEvent, BehaviorTrace } from "../../src/shared/behavior.js";
 import { computeFeatures } from "../../src/server/behavior/features.js";
 import { assess } from "../../src/server/behavior/rules.js";
@@ -127,5 +127,31 @@ describe("parseTrace", () => {
     expect(() => parseTrace({ trace: { events: [{ t: "1", k: "click" }] } })).toThrow();
     expect(() => parseTrace({ trace: { events: [{ t: 1, k: "nope" }] } })).toThrow();
     expect(() => parseTrace({ trace: { events: new Array(5001).fill({ t: 1, k: "click" }) } })).toThrow(/at most/);
+  });
+});
+
+describe("a broken rule", () => {
+  it("is skipped, and logged once however many visitors it breaks for", () => {
+    const features = computeFeatures(trace(humanEvents()));
+    const healthy = assess(features);
+    const broken = new Proxy(features, {
+      get: (target, key, receiver) => {
+        if (key === "behavior.keys.corrections") throw new Error("boom");
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const first = ids(assess(broken));
+      const logged = log.mock.calls.length;
+      expect(logged).toBeGreaterThan(0);
+      expect(log.mock.calls[0]![0]).toMatch(/^Behavior rule \d+ of \d+ is broken and not counted: Error: boom/);
+      expect(ids(healthy)).toContain("behavior.corrections");
+      expect(first).toEqual(ids(healthy).filter((id) => id !== "behavior.corrections"));
+      assess(broken);
+      expect(log.mock.calls.length).toBe(logged);
+    } finally {
+      log.mockRestore();
+    }
   });
 });

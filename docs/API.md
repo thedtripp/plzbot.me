@@ -46,7 +46,7 @@ half and the interpretation layer's output, which is recomputed against the comb
 **Errors:**
 - `400` if the body is present but isn't a JSON object (e.g. a JSON array or a bare string).
 - `400` if the body isn't valid JSON at all.
-- `500` (with `{"error": "...", "detail": "..."}`) if an unexpected server error occurs.
+- `500` (with `{"error": "Internal server error"}`; the details are only in the server's log) if an unexpected server error occurs.
 Malformed input never crashes the process — see `src/server/http/router.ts`'s per-route error
 handling.
 
