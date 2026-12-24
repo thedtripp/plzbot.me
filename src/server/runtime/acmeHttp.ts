@@ -14,8 +14,16 @@ export function startAcmeHttpServer(config: RuntimeConfig, log: (msg: string) =>
   const challengeDir = path.resolve(config.acmeWebroot, ".well-known", "acme-challenge");
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://placeholder.invalid");
-    const m = url.pathname.match(/^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]+)$/);
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", "http://placeholder.invalid").pathname;
+    } catch {
+      // The request target is not a URL.
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("bad request\n");
+      return;
+    }
+    const m = pathname.match(/^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]+)$/);
     if (m && m[1]) {
       const file = path.join(challengeDir, m[1]);
       if (file.startsWith(challengeDir) && fs.existsSync(file) && fs.statSync(file).isFile()) {

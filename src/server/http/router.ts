@@ -45,30 +45,34 @@ export class Router {
   }
 
   handler(): Handler {
+    // Every error is answered here, so nothing may escape this function.
     return async (req, res) => {
-      const url = new URL(req.url ?? "/", "https://placeholder.invalid");
       const method = (req.method ?? "GET").toUpperCase();
-
-      for (const route of this.routes) {
-        if (route.method === method && route.path === url.pathname) {
-          try {
-            await route.handler(req, res);
-          } catch (err) {
-            // The route's own path, never the request's URL: a visitor writes that.
-            console.error(`${route.method} ${route.path} failed: ${describeErrorForLog(err)}`);
-            if (!res.headersSent) {
-              res.statusCode = 500;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify({ error: "Internal server error" }));
-            } else {
-              res.destroy();
-            }
-          }
-          return;
-        }
+      let pathname: string;
+      try {
+        pathname = new URL(req.url ?? "/", "https://placeholder.invalid").pathname;
+      } catch {
+        // The request target is not a URL.
+        res.statusCode = 400;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ error: "Bad request" }));
+        return;
       }
 
-      await this.notFoundHandler(req, res);
+      const route = this.routes.find((r) => r.method === method && r.path === pathname);
+      try {
+        await (route?.handler ?? this.notFoundHandler)(req, res);
+      } catch (err) {
+        // The route's own path, never the request's URL: a visitor writes that.
+        console.error(`${route ? `${route.method} ${route.path}` : "Unrouted request"} failed: ${describeErrorForLog(err)}`);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ error: "Internal server error" }));
+        } else {
+          res.destroy();
+        }
+      }
     };
   }
 }

@@ -1,11 +1,22 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { createApp } from "../../src/server/app.js";
-import { loadConfig } from "../../src/server/runtime/config.js";
 import { Router } from "../../src/server/http/router.js";
+import { startAcmeHttpServer } from "../../src/server/runtime/acmeHttp.js";
+import { loadConfig } from "../../src/server/runtime/config.js";
 
-describe("a route that throws", () => {
+/** A GET whose request target is sent exactly as given; fetch() would tidy it first. */
+function rawGet(port: number, target: string): Promise<string> {
+  return new Promise((done, fail) => {
+    let got = "";
+    const socket = net.connect(port, "127.0.0.1", () => socket.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+    socket.on("data", (d) => (got += d)).on("end", () => done(got)).on("error", fail);
+    socket.setTimeout(2000, () => fail(new Error("no answer")));
+  });
+}
+
+describe("a request that goes wrong", () => {
   let server: http.Server | undefined;
   afterEach(() => {
     vi.restoreAllMocks();
@@ -56,5 +67,30 @@ describe("a route that throws", () => {
     });
     expect(status).toBe(400);
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/visitor-secret|a:b:c/);
+  });
+
+  it("answers 400 to a request target that is not a URL", async () => {
+    const router = new Router();
+    router.get("/", (_req, res) => void res.end("ok"));
+    const base = await serve(router);
+    expect(await rawGet(Number(new URL(base).port), "//")).toMatch(/^HTTP\/1\.1 400 /);
+    expect(await (await fetch(base)).text()).toBe("ok");
+  });
+
+  it("answers 500 when the not-found handler throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const router = new Router();
+    router.notFound(() => {
+      throw new Error("disk");
+    });
+    expect((await fetch(`${await serve(router)}/nowhere`)).status).toBe(500);
+  });
+
+  it("answers 400 on the plain-HTTP port too", async () => {
+    server = startAcmeHttpServer({ ...loadConfig(), httpPort: 0, host: "127.0.0.1" }, () => {});
+    if (!server.listening) await new Promise((done) => server!.once("listening", done));
+    const port = (server.address() as AddressInfo).port;
+    expect(await rawGet(port, "//")).toMatch(/^HTTP\/1\.1 400 /);
+    expect(await rawGet(port, "/")).toMatch(/^HTTP\/1\.1 301 /);
   });
 });
