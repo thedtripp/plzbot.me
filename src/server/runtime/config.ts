@@ -36,8 +36,7 @@ export interface RuntimeConfig {
   ip2asnPath: string | null;
   /** Postgres connection string. Unset = fingerprints are not stored. Treat as a secret. */
   databaseUrl: string | null;
-  /** Password for the private analysis page (/admin). Unset = the page and its API do not exist (404). */
-  /** Every password the admin page accepts: two while one is being replaced, none when the page is off. */
+  /** Every password the private analysis page (/admin) accepts: two while one is being replaced. None = the page and its API do not exist (404). */
   adminPasswords: string[];
   /** Max fingerprints SAVED per visitor (IPv4 address / IPv6 /64) per minute, hour and day. 0 disables a tier.
    * Over the limit, the record is counted (see the admin page) instead of stored. */
