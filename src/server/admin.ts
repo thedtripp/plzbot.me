@@ -14,7 +14,7 @@ import { streamExport, VISIT_COLUMNS, VISIT_FROM } from "./adminExport.js";
  * Private analysis page over the stored fingerprints: GET /admin (HTML) and
  * GET /api/v1/admin/{overview,fingerprints,fingerprint,export}.
  *
- * Gate: HTTP Basic auth, password = PLZBOT_ADMIN_PASSWORD (any username). With no password
+ * Gate: HTTP Basic auth, password = PLZBOT_ADMIN_PASSWORD or PLZBOT_ADMIN_PASSWORD_2 (any username). With no password
  * configured every admin path answers 404, so the page's existence isn't revealed. The page is
  * served by a route (which wins over the static file handler), never as a public static file.
  * Stored fields (user agents, headers, ...) are attacker-controlled, so the page renders them
@@ -29,12 +29,13 @@ function sha256(s: string): Buffer {
   return crypto.createHash("sha256").update(s).digest();
 }
 
-function passwordOk(req: IncomingMessage, password: string): boolean {
+/** Compares with every accepted password, so the time taken does not say which one matched. */
+function passwordOk(req: IncomingMessage, passwords: string[]): boolean {
   const header = req.headers.authorization ?? "";
   if (!header.startsWith("Basic ")) return false;
   const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
   const given = decoded.slice(decoded.indexOf(":") + 1); // username is ignored
-  return crypto.timingSafeEqual(sha256(given), sha256(password));
+  return passwords.map((password) => crypto.timingSafeEqual(sha256(given), sha256(password))).includes(true);
 }
 
 function send(res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
@@ -53,7 +54,7 @@ function send(res: ServerResponse, status: number, body: unknown, extra: Record<
 
 /** Returns true if the request may proceed; otherwise has already answered it. */
 function gate(req: IncomingMessage, res: ServerResponse, config: RuntimeConfig): boolean {
-  if (!config.adminPassword) {
+  if (config.adminPasswords.length === 0) {
     send(res, 404, { error: "Not found" });
     return false;
   }
@@ -64,7 +65,7 @@ function gate(req: IncomingMessage, res: ServerResponse, config: RuntimeConfig):
     send(res, 429, { error: "Too many failed attempts. Try again later." }, { "retry-after": String(Math.ceil((f.resetAt - now) / 1000)) });
     return false;
   }
-  if (passwordOk(req, config.adminPassword)) {
+  if (passwordOk(req, config.adminPasswords)) {
     failures.delete(ip);
     return true;
   }

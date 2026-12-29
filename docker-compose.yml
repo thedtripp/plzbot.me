@@ -26,6 +26,8 @@ services:
       PLZBOT_DATABASE_URL: ${PLZBOT_DATABASE_URL:-}
       # Password for the private analysis page at /admin (12+ chars). Unset = /admin does not exist.
       PLZBOT_ADMIN_PASSWORD: ${PLZBOT_ADMIN_PASSWORD:-}
+      # Also accepted, while the password is being replaced (see deploy/README.md). Usually unset.
+      PLZBOT_ADMIN_PASSWORD_2: ${PLZBOT_ADMIN_PASSWORD_2:-}
       # Limits on how many fingerprints are saved per visitor, and an overall size cap (see deploy/README.md).
       PLZBOT_STORE_LIMIT_PER_MINUTE: ${PLZBOT_STORE_LIMIT_PER_MINUTE:-10}
       PLZBOT_STORE_LIMIT_PER_HOUR: ${PLZBOT_STORE_LIMIT_PER_HOUR:-30}

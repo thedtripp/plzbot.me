@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import http from "node:http";
 import { createApp } from "../../src/server/app.js";
 import { loadConfig } from "../../src/server/runtime/config.js";
@@ -7,6 +7,7 @@ import { createStore, type FingerprintStore } from "../../src/server/storage/pos
 import { resetStoreTables } from "../helpers/db.js";
 
 const PASSWORD = "correct-horse-battery";
+const NEW_PASSWORD = "staple-battery-horse";
 const basic = (pw: string) => ({ authorization: "Basic " + Buffer.from(`admin:${pw}`).toString("base64") });
 
 function get(port: number, path: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }> {
@@ -27,7 +28,30 @@ function listen(handler: http.RequestListener): Promise<{ server: http.Server; p
 describe("admin config", () => {
   it("rejects a short admin password", () => {
     expect(() => loadConfig({ PLZBOT_MODE: "http", PLZBOT_ADMIN_PASSWORD: "short" })).toThrow(/at least 12/);
-    expect(loadConfig({ PLZBOT_MODE: "http" }).adminPassword).toBeNull();
+    expect(loadConfig({ PLZBOT_MODE: "http" }).adminPasswords).toEqual([]);
+  });
+
+  it("accepts either line, or both, and an empty one never counts", () => {
+    const load = (one?: string, two?: string) => loadConfig({ PLZBOT_MODE: "http", PLZBOT_ADMIN_PASSWORD: one, PLZBOT_ADMIN_PASSWORD_2: two }).adminPasswords;
+    expect(load(PASSWORD, NEW_PASSWORD)).toEqual([PASSWORD, NEW_PASSWORD]);
+    expect(load(PASSWORD, "")).toEqual([PASSWORD]);
+    expect(load("", NEW_PASSWORD)).toEqual([NEW_PASSWORD]);
+    expect(load("", "")).toEqual([]);
+  });
+
+  it("ignores a short one with a warning only while the other works, and never shows a value", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(loadConfig({ PLZBOT_MODE: "http", PLZBOT_ADMIN_PASSWORD: PASSWORD, PLZBOT_ADMIN_PASSWORD_2: "tooshort" }).adminPasswords).toEqual([PASSWORD]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toContain("PLZBOT_ADMIN_PASSWORD_2 must be at least 12");
+      expect(warn.mock.calls[0]![0]).not.toContain("tooshort");
+      expect(warn.mock.calls[0]![0]).not.toContain(PASSWORD);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(() => loadConfig({ PLZBOT_MODE: "http", PLZBOT_ADMIN_PASSWORD_2: "tooshort" })).toThrow(/^PLZBOT_ADMIN_PASSWORD_2 must be at least 12/);
+    expect(() => loadConfig({ PLZBOT_MODE: "http", PLZBOT_ADMIN_PASSWORD: "short", PLZBOT_ADMIN_PASSWORD_2: "tooshort" })).toThrow(/at least 12/);
   });
 });
 
@@ -42,6 +66,28 @@ describe("admin disabled (no PLZBOT_ADMIN_PASSWORD)", () => {
       expect(r.status, p).toBe(404);
       expect(r.text).not.toContain("Fingerprint analysis");
     }
+  });
+});
+
+describe("while the admin password is being replaced", () => {
+  const status = async (env: Record<string, string>, password: string) => {
+    const s = await listen(createApp(loadConfig({ PLZBOT_MODE: "http", ...env })));
+    try {
+      return (await get(s.port, "/admin", basic(password))).status;
+    } finally {
+      await new Promise<void>((r) => s.server.close(() => r()));
+    }
+  };
+
+  it("accepts both, then only the new one, and never an empty one", async () => {
+    const both = { PLZBOT_ADMIN_PASSWORD: PASSWORD, PLZBOT_ADMIN_PASSWORD_2: NEW_PASSWORD };
+    expect(await status(both, PASSWORD)).toBe(200);
+    expect(await status(both, NEW_PASSWORD)).toBe(200);
+    expect(await status(both, "wrong-password-123")).toBe(401);
+    const after = { PLZBOT_ADMIN_PASSWORD: "", PLZBOT_ADMIN_PASSWORD_2: NEW_PASSWORD };
+    expect(await status(after, PASSWORD)).toBe(401);
+    expect(await status(after, "")).toBe(401);
+    expect(await status(after, NEW_PASSWORD)).toBe(200); // Last: signing in clears the wrong tries, which later tests share.
   });
 });
 
