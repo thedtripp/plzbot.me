@@ -37,7 +37,8 @@ export interface RuntimeConfig {
   /** Postgres connection string. Unset = fingerprints are not stored. Treat as a secret. */
   databaseUrl: string | null;
   /** Password for the private analysis page (/admin). Unset = the page and its API do not exist (404). */
-  adminPassword: string | null;
+  /** Every password the admin page accepts: two while one is being replaced, none when the page is off. */
+  adminPasswords: string[];
   /** Max fingerprints SAVED per visitor (IPv4 address / IPv6 /64) per minute, hour and day. 0 disables a tier.
    * Over the limit, the record is counted (see the admin page) instead of stored. */
   storeLimitPerMinute: number;
@@ -149,6 +150,18 @@ export function parseCheckApi(env: NodeJS.ProcessEnv): CheckApiConfig | null {
   };
 }
 
+const MIN_ADMIN_PASSWORD = 12;
+
+/** A typo in one line must not stop the site while the other password works, so a short one is only fatal when it's the only one. */
+function parseAdminPasswords(env: NodeJS.ProcessEnv): string[] {
+  const set = ["PLZBOT_ADMIN_PASSWORD", "PLZBOT_ADMIN_PASSWORD_2"].filter((name) => env[name]);
+  const short = set.filter((name) => env[name]!.length < MIN_ADMIN_PASSWORD);
+  const problem = `${short.join(" and ")} must be at least ${MIN_ADMIN_PASSWORD} characters (generate one with: openssl rand -base64 18)`;
+  if (short.length > 0 && short.length === set.length) throw new Error(problem);
+  if (short.length > 0) console.warn(`[config] ${problem}. Ignored: only the other admin password works.`);
+  return set.filter((name) => !short.includes(name)).map((name) => env[name]!);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig {
   const modeRaw = (env.PLZBOT_MODE ?? "tls").toLowerCase();
   if (modeRaw !== "tls" && modeRaw !== "http") throw new Error(`PLZBOT_MODE must be "tls" or "http", got "${shown(modeRaw)}"`);
@@ -157,10 +170,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   // PaaS platforms conventionally inject PORT; honor it when PLZBOT_PORT isn't set.
   const port = env.PLZBOT_PORT ? envInt(env, "PLZBOT_PORT", 0) : env.PORT ? envInt(env, "PORT", 0) : mode === "tls" ? 8443 : 8080;
 
-  const adminPassword = env.PLZBOT_ADMIN_PASSWORD || null;
-  if (adminPassword !== null && adminPassword.length < 12) {
-    throw new Error("PLZBOT_ADMIN_PASSWORD must be at least 12 characters (generate one with: openssl rand -base64 18)");
-  }
+  const adminPasswords = parseAdminPasswords(env);
 
   return {
     mode,
@@ -174,7 +184,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     publicOrigin: env.PLZBOT_PUBLIC_ORIGIN?.replace(/\/+$/, "") || null,
     ip2asnPath: env.PLZBOT_IP2ASN_PATH || null,
     databaseUrl: env.PLZBOT_DATABASE_URL || env.DATABASE_URL || null,
-    adminPassword,
+    adminPasswords,
     storeLimitPerMinute: envInt(env, "PLZBOT_STORE_LIMIT_PER_MINUTE", 10),
     storeLimitPerHour: envInt(env, "PLZBOT_STORE_LIMIT_PER_HOUR", 30),
     storeLimitPerDay: envInt(env, "PLZBOT_STORE_LIMIT_PER_DAY", 100),
