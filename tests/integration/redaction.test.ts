@@ -180,6 +180,7 @@ describe.skipIf(!DB_URL)("stored fingerprints never contain a visitor's secrets 
     await db.query("TRUNCATE visits, fingerprint_docs");
     // Build a real fingerprint, then put the secrets back in, as an older release would have saved it.
     const fp = JSON.parse(await request(port, "GET", "/api/v1/fingerprint")) as Fingerprint;
+    await store.flush(); // The request's own visit is saved in the background. Wait for it, or it can land after the next line.
     await db.query("TRUNCATE visits, fingerprint_docs"); // drop the visit the request itself saved
     fp.request.target = `/api/v1/fingerprint${QUERY}`;
     const raw = fp.server.http.find((o) => o.id === "http.headers_raw")!;
