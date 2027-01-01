@@ -141,7 +141,13 @@ export class FrontProxy extends EventEmitter {
       }
     });
 
-    this.server = net.createServer((clientSocket) => this.handleClient(clientSocket));
+    this.server = net.createServer((clientSocket) => {
+      // A failure costs this one connection, not the process.
+      this.handleClient(clientSocket).catch((err: unknown) => {
+        this.opts.logger?.("client_handling_error", { error: err instanceof Error ? err.message : String(err) });
+        clientSocket.destroy();
+      });
+    });
   }
 
   listen(): Promise<net.AddressInfo> {
@@ -176,6 +182,8 @@ export class FrontProxy extends EventEmitter {
     const connectedAt = new Date().toISOString();
 
     const { buf, parsed, note } = await peekClientHello(clientSocket);
+    // Its "close" event has passed, so nothing below would ever release the port or the upstream connection.
+    if (clientSocket.destroyed) return;
 
     if (!parsed && looksLikePlaintextHttp(buf)) {
       clientSocket.end(

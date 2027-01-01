@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import net from "node:net";
 import { FrontProxy, LOCAL_PORT_RANGE_START, LOCAL_PORT_RANGE_SIZE } from "../../src/server/tls-capture/frontProxy.js";
 
@@ -18,6 +18,7 @@ const onUncaught = (err: Error) => uncaught.push(err);
 beforeEach(async () => {
   uncaught = [];
   process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onUncaught);
   upstream = net.createServer((s) => {
     s.on("error", () => {});
     s.resume();
@@ -35,17 +36,25 @@ beforeEach(async () => {
 
 afterEach(() => {
   process.off("uncaughtException", onUncaught);
+  process.off("unhandledRejection", onUncaught);
   void proxy.close();
   upstream.close();
 });
 
-/** Sends *payload*, waits, then drops the connection with a TCP reset instead of closing it. */
-function sendAndReset(payload: Buffer, waitMs: number): Promise<void> {
+/** The local ports that the proxy holds for connections whose handshake isn't done. */
+const heldPorts = () => (proxy as unknown as { pending: Map<number, unknown> }).pending;
+
+const upstreamConnections = () =>
+  new Promise<number>((resolve, reject) => upstream.getConnections((err, n) => (err ? reject(err) : resolve(n))));
+
+/** Sends *payload*, waits, then ends the connection: with a TCP reset, or by closing it normally. */
+function sendAndLeave(payload: Buffer, waitMs: number, how: "reset" | "close" = "reset"): Promise<void> {
   return new Promise((resolve) => {
     const client = net.connect(port, "127.0.0.1", () => {
       if (payload.length > 0) client.write(payload);
       setTimeout(() => {
-        client.resetAndDestroy();
+        if (how === "reset") client.resetAndDestroy();
+        else client.end();
         setTimeout(resolve, 5);
       }, waitMs);
     });
@@ -66,8 +75,31 @@ function plainHttpReply(): Promise<string> {
 describe("FrontProxy", () => {
   it.each(Object.keys(PAYLOADS))("survives a connection reset after %s", async (name) => {
     for (const waitMs of [0, 1, 5, 20]) {
-      for (let i = 0; i < 10; i++) await sendAndReset(PAYLOADS[name]!, waitMs);
+      for (let i = 0; i < 10; i++) await sendAndLeave(PAYLOADS[name]!, waitMs);
     }
+    expect(uncaught).toEqual([]);
+    expect(await plainHttpReply()).toContain("400 Bad Request");
+  });
+
+  it.each(
+    (["reset", "close"] as const).flatMap((how) => Object.keys(PAYLOADS).map((name) => [how, name] as const)),
+  )("holds nothing after a %s that follows %s", async (how, name) => {
+    for (let i = 0; i < 20; i++) await sendAndLeave(PAYLOADS[name]!, i % 2 ? 5 : 0, how);
+    await vi.waitFor(async () => {
+      expect(heldPorts().size).toBe(0);
+      expect(await upstreamConnections()).toBe(0);
+    });
+    expect(uncaught).toEqual([]);
+  });
+
+  it("drops only the connection it has no local port for", async () => {
+    for (let i = 0; i < LOCAL_PORT_RANGE_SIZE; i++) heldPorts().set(LOCAL_PORT_RANGE_START + i, {});
+    const closed = new Promise<void>((resolve) => {
+      const client = net.connect(port, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
+      client.on("error", () => {});
+      client.on("close", () => resolve());
+    });
+    await closed;
     expect(uncaught).toEqual([]);
     expect(await plainHttpReply()).toContain("400 Bad Request");
   });
