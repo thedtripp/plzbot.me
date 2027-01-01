@@ -55,8 +55,9 @@ function attachConnectionMeta(socket: object, meta: ConnectionMeta): void {
 
 const MAX_PEEK_BYTES = 32 * 1024;
 const PEEK_TIMEOUT_MS = 3000;
-const LOCAL_PORT_RANGE_START = 45000;
-const LOCAL_PORT_RANGE_SIZE = 15000;
+// Below the ports Linux (32768 and up) and macOS (49152 and up) give to other outgoing connections, such as the database's.
+export const LOCAL_PORT_RANGE_START = 15000;
+export const LOCAL_PORT_RANGE_SIZE = 15000;
 
 interface PeekResult {
   buf: Buffer;
@@ -166,6 +167,9 @@ export class FrontProxy extends EventEmitter {
   }
 
   private async handleClient(clientSocket: net.Socket): Promise<void> {
+    // For the whole life of the socket: a reset at a moment without an error listener ends the process.
+    clientSocket.on("error", () => clientSocket.destroy());
+
     const realIp = clientSocket.remoteAddress ?? "unknown";
     const realPort = clientSocket.remotePort ?? 0;
     const family = clientSocket.remoteFamily;
