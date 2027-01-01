@@ -55,8 +55,9 @@ function attachConnectionMeta(socket: object, meta: ConnectionMeta): void {
 
 const MAX_PEEK_BYTES = 32 * 1024;
 const PEEK_TIMEOUT_MS = 3000;
-const LOCAL_PORT_RANGE_START = 45000;
-const LOCAL_PORT_RANGE_SIZE = 15000;
+// Below the ports Linux (32768 and up) and macOS (49152 and up) give to other outgoing connections, such as the database's.
+export const LOCAL_PORT_RANGE_START = 15000;
+export const LOCAL_PORT_RANGE_SIZE = 15000;
 
 interface PeekResult {
   buf: Buffer;
@@ -140,7 +141,13 @@ export class FrontProxy extends EventEmitter {
       }
     });
 
-    this.server = net.createServer((clientSocket) => this.handleClient(clientSocket));
+    this.server = net.createServer((clientSocket) => {
+      // A failure costs this one connection, not the process.
+      this.handleClient(clientSocket).catch((err: unknown) => {
+        this.opts.logger?.("client_handling_error", { error: err instanceof Error ? err.message : String(err) });
+        clientSocket.destroy();
+      });
+    });
   }
 
   listen(): Promise<net.AddressInfo> {
@@ -166,12 +173,17 @@ export class FrontProxy extends EventEmitter {
   }
 
   private async handleClient(clientSocket: net.Socket): Promise<void> {
+    // For the whole life of the socket: a reset at a moment without an error listener ends the process.
+    clientSocket.on("error", () => clientSocket.destroy());
+
     const realIp = clientSocket.remoteAddress ?? "unknown";
     const realPort = clientSocket.remotePort ?? 0;
     const family = clientSocket.remoteFamily;
     const connectedAt = new Date().toISOString();
 
     const { buf, parsed, note } = await peekClientHello(clientSocket);
+    // Its "close" event has passed, so nothing below would ever release the port or the upstream connection.
+    if (clientSocket.destroyed) return;
 
     if (!parsed && looksLikePlaintextHttp(buf)) {
       clientSocket.end(
