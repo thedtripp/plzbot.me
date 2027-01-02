@@ -45,10 +45,10 @@ ordinary `'data'` events, the same mechanism used to peek it. The failure is spe
    ever sees `127.0.0.1` as the peer address, so `req.socket.remoteAddress` would be useless on
    its own. Rather than injecting a PROXY-protocol-style header into the byte stream (which would
    just reintroduce the same handle-stealing problem on the *internal* server's side), the proxy
-   binds its outbound loopback connection to a **locally chosen source port**
-   (`net.connect({ localPort, ... })`) instead of letting the OS assign one. Because we chose that
-   port ourselves, we can register `{ realIp, realPort, ja3, ja4, ... }` in an in-memory map
-   *before* connecting, with no race condition. The internal server's `secureConnection` event
+   uses the **source port of its loopback connection**, which the OS assigns. Once connected, and
+   before it forwards the first byte, it registers `{ realIp, realPort, ja3, ja4, ... }` under that
+   port in an in-memory map. The handshake cannot start until those bytes arrive, so there is no
+   race condition. The internal server's `secureConnection` event
    reports that exact same port as `tlsSocket.remotePort` (same TCP 4-tuple), so the lookup is a
    deterministic map hit, not a guess. The property is attached directly to the `TLSSocket`
    object (not the pre-TLS raw socket — those are two different JS objects for the same
@@ -69,8 +69,5 @@ for the automated version of those checks.
   infrastructure-supplied value for exactly this reason (see docs/SCHEMA.md).
 - **A single extra loopback hop per connection.** Negligible latency locally; noted for
   completeness since it's a real architectural cost, not a free abstraction.
-- **The correlation port range is a fixed pool** (see `LOCAL_PORT_RANGE_START/SIZE` in
-  `frontProxy.ts`), sized generously for a local educational tool. A high-throughput production
-  deployment would want a larger or dynamically sized pool; this MVP does not need one.
 - **JA4 is a best-effort reproduction of the published spec**, not validated against FoxIO's
   reference implementation on a large traffic corpus — see the header comment in `ja4.ts`.

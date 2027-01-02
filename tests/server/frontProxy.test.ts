@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import net from "node:net";
-import { FrontProxy, LOCAL_PORT_RANGE_START, LOCAL_PORT_RANGE_SIZE } from "../../src/server/tls-capture/frontProxy.js";
+import { FrontProxy } from "../../src/server/tls-capture/frontProxy.js";
 
 const PAYLOADS: Record<string, Buffer> = {
   "plain HTTP": Buffer.from("GET / HTTP/1.1\r\nHost: example.test\r\n\r\n"),
@@ -15,6 +15,15 @@ let port: number;
 let uncaught: Error[];
 const onUncaught = (err: Error) => uncaught.push(err);
 
+const newProxy = () =>
+  new FrontProxy({
+    publicPort: 0,
+    publicHost: "127.0.0.1",
+    internalHost: "127.0.0.1",
+    internalPort: (upstream.address() as net.AddressInfo).port,
+    internalTlsServer: { on: () => {} },
+  });
+
 beforeEach(async () => {
   uncaught = [];
   process.on("uncaughtException", onUncaught);
@@ -24,13 +33,7 @@ beforeEach(async () => {
     s.resume();
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  proxy = new FrontProxy({
-    publicPort: 0,
-    publicHost: "127.0.0.1",
-    internalHost: "127.0.0.1",
-    internalPort: (upstream.address() as net.AddressInfo).port,
-    internalTlsServer: { on: () => {} },
-  });
+  proxy = newProxy();
   port = (await proxy.listen()).port;
 });
 
@@ -42,7 +45,7 @@ afterEach(() => {
 });
 
 /** The local ports that the proxy holds for connections whose handshake isn't done. */
-const heldPorts = () => (proxy as unknown as { pending: Map<number, unknown> }).pending;
+const heldPorts = (of = proxy) => (of as unknown as { pending: Map<number, unknown> }).pending;
 
 const upstreamConnections = () =>
   new Promise<number>((resolve, reject) => upstream.getConnections((err, n) => (err ? reject(err) : resolve(n))));
@@ -92,20 +95,41 @@ describe("FrontProxy", () => {
     expect(uncaught).toEqual([]);
   });
 
-  it("drops only the connection it has no local port for", async () => {
-    for (let i = 0; i < LOCAL_PORT_RANGE_SIZE; i++) heldPorts().set(LOCAL_PORT_RANGE_START + i, {});
-    const closed = new Promise<void>((resolve) => {
+  it("drops only the connection it cannot pass on", async () => {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    await new Promise<void>((resolve) => {
       const client = net.connect(port, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
       client.on("error", () => {});
       client.on("close", () => resolve());
     });
-    await closed;
+    expect(heldPorts().size).toBe(0);
     expect(uncaught).toEqual([]);
     expect(await plainHttpReply()).toContain("400 Bad Request");
   });
 
-  it("keeps its local ports away from those the system gives to other connections", () => {
-    expect(LOCAL_PORT_RANGE_START).toBeGreaterThan(1024);
-    expect(LOCAL_PORT_RANGE_START + LOCAL_PORT_RANGE_SIZE).toBeLessThanOrEqual(32768);
+  it("is not disturbed by another program using the local port that an earlier proxy used", async () => {
+    /** Sends bytes through a proxy and returns the local port it used, or null if it dropped the connection. */
+    const portUsedBy = async (p: FrontProxy, at: number) => {
+      let dropped = false;
+      const client = net.connect(at, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
+      client.on("error", () => {});
+      client.on("close", () => (dropped = true));
+      await vi.waitFor(async () => expect(dropped || (heldPorts(p).size === 1 && (await upstreamConnections()) === 1)).toBe(true));
+      const used = dropped ? null : [...heldPorts(p).keys()][0]!;
+      client.destroy();
+      await vi.waitFor(async () => expect(await upstreamConnections()).toBe(0));
+      return used;
+    };
+    const used = await portUsedBy(proxy, port);
+    const other = net.createServer();
+    await new Promise<void>((resolve, reject) => other.once("error", reject).listen(used!, "127.0.0.1", resolve));
+    const second = newProxy();
+    try {
+      const secondPort = (await second.listen()).port;
+      expect(await portUsedBy(second, secondPort)).not.toBeNull();
+    } finally {
+      await second.close();
+      other.close();
+    }
   });
 });

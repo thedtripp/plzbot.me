@@ -73,6 +73,14 @@ describe("behavior assessment", () => {
     expect(computeFeatures(trace([ev(1, "paste"), ev(2, "input", { it: "insertFromPaste" })]))["behavior.keys.paste_count"]).toBe(1);
   });
 
+  it("counts a move with the same timestamp as its press toward that press, not the next one", () => {
+    const click = (t: number, movesAt: number[], field: string, x: number) => [
+      ...movesAt.map((m) => ev(m, "mousemove", { x, y: x, f: field })), ev(t, "mousedown", { x, y: x, f: field }), ev(t, "mouseup", { f: field }), ev(t, "click", { x, y: x, f: field }),
+    ];
+    const a = run([...click(100, [100], "phrase", 10), ...click(300, [299.7], "agree", 200), ...click(350, [340, 349.8], "submit", 400)]);
+    expect(a.evidence.find((e) => e.id === "behavior.teleporting_cursor")?.statement).toMatch(/^2 of 3 clicks/);
+  });
+
   it("does not call a touch tap a teleporting cursor, nor touch scrolling 'without input'", () => {
     const f = computeFeatures(trace([
       ev(10, "touchstart", { f: "page" }), ev(40, "mousedown", { x: 5, y: 5 }), ev(41, "mouseup"), ev(42, "click"),

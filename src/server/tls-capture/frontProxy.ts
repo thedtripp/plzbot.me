@@ -18,10 +18,10 @@
  *      normally on a loopback-only port, so every socket it accepts is untouched by our code).
  *   4. Pipe bytes through in both directions.
  *   5. Correlate the loopback connection back to this client's real IP/port and parsed
- *      ClientHello by binding the outbound loopback connection to a *locally chosen* source
- *      port, so the internal server's `secureConnection` event (which reports that same port
- *      as `remotePort`) can look our metadata up deterministically — no shared state needed
- *      beyond a small in-memory map, and no race with the OS's own ephemeral port assignment.
+ *      ClientHello by the loopback connection's source port, which the internal server's
+ *      `secureConnection` event reports as `remotePort`. The system picks that port, so it is never
+ *      one already in use. We know it once connected, and record it before forwarding the first
+ *      byte, so the handshake cannot finish before the lookup entry exists.
  */
 import net from "node:net";
 import { EventEmitter } from "node:events";
@@ -55,9 +55,6 @@ function attachConnectionMeta(socket: object, meta: ConnectionMeta): void {
 
 const MAX_PEEK_BYTES = 32 * 1024;
 const PEEK_TIMEOUT_MS = 3000;
-// Below the ports Linux (32768 and up) and macOS (49152 and up) give to other outgoing connections, such as the database's.
-export const LOCAL_PORT_RANGE_START = 15000;
-export const LOCAL_PORT_RANGE_SIZE = 15000;
 
 interface PeekResult {
   buf: Buffer;
@@ -124,7 +121,6 @@ export declare interface FrontProxy {
 export class FrontProxy extends EventEmitter {
   private readonly server: net.Server;
   private readonly pending = new Map<number, ConnectionMeta>();
-  private portCursor = LOCAL_PORT_RANGE_START;
   private readonly opts: FrontProxyOptions;
 
   constructor(opts: FrontProxyOptions) {
@@ -164,14 +160,6 @@ export class FrontProxy extends EventEmitter {
     return new Promise((resolve) => this.server.close(() => resolve()));
   }
 
-  private nextLocalPort(): number {
-    for (let i = 0; i < LOCAL_PORT_RANGE_SIZE; i++) {
-      const port = LOCAL_PORT_RANGE_START + ((this.portCursor++ - LOCAL_PORT_RANGE_START) % LOCAL_PORT_RANGE_SIZE);
-      if (!this.pending.has(port)) return port;
-    }
-    throw new Error("FrontProxy: exhausted local correlation port range");
-  }
-
   private async handleClient(clientSocket: net.Socket): Promise<void> {
     // For the whole life of the socket: a reset at a moment without an error listener ends the process.
     clientSocket.on("error", () => clientSocket.destroy());
@@ -208,11 +196,9 @@ export class FrontProxy extends EventEmitter {
       }
     }
 
-    const localPort = this.nextLocalPort();
-    const meta: ConnectionMeta = {
+    const meta: Omit<ConnectionMeta, "localPort"> = {
       realIp,
       realPort,
-      localPort,
       family,
       clientHelloRaw: buf.length > 0 ? buf : null,
       parsedClientHello: parsed,
@@ -221,24 +207,23 @@ export class FrontProxy extends EventEmitter {
       tlsParseNote: note,
       connectedAt,
     };
-    this.pending.set(localPort, meta);
 
-    const upstream = net.connect(
-      {
-        port: this.opts.internalPort,
-        host: this.opts.internalHost,
-        localPort,
-        localAddress: "127.0.0.1",
-      },
-      () => {
-        if (buf.length > 0) upstream.write(buf);
-        clientSocket.pipe(upstream);
-        upstream.pipe(clientSocket);
-      },
-    );
+    let held: ConnectionMeta | undefined;
+    const release = () => {
+      // The system may have given the port to a later connection, whose entry must stay.
+      if (held && this.pending.get(held.localPort) === held) this.pending.delete(held.localPort);
+    };
+    const upstream = net.connect({ port: this.opts.internalPort, host: this.opts.internalHost }, () => {
+      if (clientSocket.destroyed || upstream.localPort === undefined) return cleanup();
+      held = { ...meta, localPort: upstream.localPort };
+      this.pending.set(held.localPort, held);
+      if (buf.length > 0) upstream.write(buf);
+      clientSocket.pipe(upstream);
+      upstream.pipe(clientSocket);
+    });
 
     const cleanup = () => {
-      this.pending.delete(localPort);
+      release();
       clientSocket.destroy();
       upstream.destroy();
     };
@@ -247,7 +232,7 @@ export class FrontProxy extends EventEmitter {
       cleanup();
     });
     clientSocket.on("error", () => cleanup());
-    clientSocket.on("close", () => this.pending.delete(localPort));
+    clientSocket.on("close", release);
   }
 }
 
