@@ -73,7 +73,7 @@ describe("behavior assessment", () => {
     expect(computeFeatures(trace([ev(1, "paste"), ev(2, "input", { it: "insertFromPaste" })]))["behavior.keys.paste_count"]).toBe(1);
   });
 
-  it("counts a move with the same timestamp as its press toward that press, not the next one", () => {
+  it("does not count a move with the same timestamp as a press toward the next press", () => {
     const click = (t: number, movesAt: number[], field: string, x: number) => [
       ...movesAt.map((m) => ev(m, "mousemove", { x, y: x, f: field })), ev(t, "mousedown", { x, y: x, f: field }), ev(t, "mouseup", { f: field }), ev(t, "click", { x, y: x, f: field }),
     ];
