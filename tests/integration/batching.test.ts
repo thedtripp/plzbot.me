@@ -39,7 +39,7 @@ describe.skipIf(!DB_URL)("batched saving (Postgres)", () => {
     db = new pg.Pool({ connectionString: DB_URL, max: 2 });
     await db.query(SCHEMA);
   });
-  beforeEach(() => db.query("TRUNCATE visits, fingerprint_docs, suppressed_fingerprints"));
+  beforeEach(() => db.query("TRUNCATE fingerprint_docs, visits, suppressed_fingerprints"));
   afterAll(() => db.end());
 
   it("holds visits in memory, and writes them before answering a query", async () => {
@@ -129,7 +129,10 @@ describe.skipIf(!DB_URL)("batched saving (Postgres)", () => {
     child.stderr.on("data", (d) => (out += d));
     const exited = new Promise((r) => child.once("exit", r));
     try {
-      await until(() => out.includes("storage enabled") && out.includes("listening on"));
+      // A whole server process starts here, which takes several seconds when all the test files start at once.
+      const up = () => out.includes("storage enabled") && out.includes("listening on");
+      for (let i = 0; i < 4 && !up(); i++) await until(up);
+      expect(up(), out).toBe(true);
       const c = tls.connect({ port, host: "127.0.0.1", rejectUnauthorized: false, ALPNProtocols: ["http/1.1"] });
       c.on("error", () => {});
       let reply = "";
@@ -146,5 +149,5 @@ describe.skipIf(!DB_URL)("batched saving (Postgres)", () => {
     } finally {
       child.kill("SIGKILL");
     }
-  }, 20000);
+  }, 40000);
 });

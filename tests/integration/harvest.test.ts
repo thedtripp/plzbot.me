@@ -23,7 +23,7 @@ describe.skipIf(!DB_URL)("crawler harvest (Postgres)", () => {
   beforeAll(async () => {
     db = new pg.Pool({ connectionString: DB_URL, max: 2 });
     await db.query(SCHEMA);
-    await db.query("TRUNCATE visits, fingerprint_docs, suppressed_fingerprints");
+    await db.query("TRUNCATE fingerprint_docs, visits, suppressed_fingerprints");
     for (const row of fixtureRows()) {
       const v = describeVisit(row.doc);
       hashOf.set(row.hash, v.hash);
@@ -34,7 +34,7 @@ describe.skipIf(!DB_URL)("crawler harvest (Postgres)", () => {
   });
 
   afterAll(async () => {
-    await db.query("TRUNCATE visits, fingerprint_docs, suppressed_fingerprints");
+    await db.query("TRUNCATE fingerprint_docs, visits, suppressed_fingerprints");
     await db.end();
   });
 

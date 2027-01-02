@@ -15,15 +15,6 @@ let port: number;
 let uncaught: Error[];
 const onUncaught = (err: Error) => uncaught.push(err);
 
-const newProxy = () =>
-  new FrontProxy({
-    publicPort: 0,
-    publicHost: "127.0.0.1",
-    internalHost: "127.0.0.1",
-    internalPort: (upstream.address() as net.AddressInfo).port,
-    internalTlsServer: { on: () => {} },
-  });
-
 beforeEach(async () => {
   uncaught = [];
   process.on("uncaughtException", onUncaught);
@@ -33,7 +24,13 @@ beforeEach(async () => {
     s.resume();
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  proxy = newProxy();
+  proxy = new FrontProxy({
+    publicPort: 0,
+    publicHost: "127.0.0.1",
+    internalHost: "127.0.0.1",
+    internalPort: (upstream.address() as net.AddressInfo).port,
+    internalTlsServer: { on: () => {} },
+  });
   port = (await proxy.listen()).port;
 });
 
@@ -45,7 +42,7 @@ afterEach(() => {
 });
 
 /** The local ports that the proxy holds for connections whose handshake isn't done. */
-const heldPorts = (of = proxy) => (of as unknown as { pending: Map<number, unknown> }).pending;
+const heldPorts = () => (proxy as unknown as { pending: Map<number, unknown> }).pending;
 
 const upstreamConnections = () =>
   new Promise<number>((resolve, reject) => upstream.getConnections((err, n) => (err ? reject(err) : resolve(n))));
@@ -107,29 +104,21 @@ describe("FrontProxy", () => {
     expect(await plainHttpReply()).toContain("400 Bad Request");
   });
 
-  it("is not disturbed by another program using the local port that an earlier proxy used", async () => {
-    /** Sends bytes through a proxy and returns the local port it used, or null if it dropped the connection. */
-    const portUsedBy = async (p: FrontProxy, at: number) => {
-      let dropped = false;
-      const client = net.connect(at, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
-      client.on("error", () => {});
-      client.on("close", () => (dropped = true));
-      await vi.waitFor(async () => expect(dropped || (heldPorts(p).size === 1 && (await upstreamConnections()) === 1)).toBe(true));
-      const used = dropped ? null : [...heldPorts(p).keys()][0]!;
-      client.destroy();
-      await vi.waitFor(async () => expect(await upstreamConnections()).toBe(0));
-      return used;
-    };
-    const used = await portUsedBy(proxy, port);
-    const other = net.createServer();
-    await new Promise<void>((resolve, reject) => other.once("error", reject).listen(used!, "127.0.0.1", resolve));
-    const second = newProxy();
+  it("lets the system pick its local port, because one it picks itself can already be in use", async () => {
+    const connect = vi.spyOn(net, "connect");
     try {
-      const secondPort = (await second.listen()).port;
-      expect(await portUsedBy(second, secondPort)).not.toBeNull();
+      const client = net.connect(port, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
+      client.on("error", () => {});
+      await vi.waitFor(() => expect(heldPorts().size).toBe(1));
+      const internalPort = (upstream.address() as net.AddressInfo).port;
+      const own = connect.mock.calls.map(([options]) => options as unknown as net.TcpNetConnectOpts).find((o) => o.port === internalPort);
+      expect(own).toBeDefined();
+      expect(own!.localPort).toBeUndefined();
+      const [held] = [...heldPorts().values()] as { realPort: number }[];
+      expect(held!.realPort).toBe(client.localPort);
+      client.destroy();
     } finally {
-      await second.close();
-      other.close();
+      connect.mockRestore();
     }
   });
 });
