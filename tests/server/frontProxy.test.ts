@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import net from "node:net";
-import { FrontProxy, LOCAL_PORT_RANGE_START, LOCAL_PORT_RANGE_SIZE } from "../../src/server/tls-capture/frontProxy.js";
+import { FrontProxy } from "../../src/server/tls-capture/frontProxy.js";
 
 const PAYLOADS: Record<string, Buffer> = {
   "plain HTTP": Buffer.from("GET / HTTP/1.1\r\nHost: example.test\r\n\r\n"),
@@ -92,20 +92,33 @@ describe("FrontProxy", () => {
     expect(uncaught).toEqual([]);
   });
 
-  it("drops only the connection it has no local port for", async () => {
-    for (let i = 0; i < LOCAL_PORT_RANGE_SIZE; i++) heldPorts().set(LOCAL_PORT_RANGE_START + i, {});
-    const closed = new Promise<void>((resolve) => {
+  it("drops only the connection it cannot pass on", async () => {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    await new Promise<void>((resolve) => {
       const client = net.connect(port, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
       client.on("error", () => {});
       client.on("close", () => resolve());
     });
-    await closed;
+    expect(heldPorts().size).toBe(0);
     expect(uncaught).toEqual([]);
     expect(await plainHttpReply()).toContain("400 Bad Request");
   });
 
-  it("keeps its local ports away from those the system gives to other connections", () => {
-    expect(LOCAL_PORT_RANGE_START).toBeGreaterThan(1024);
-    expect(LOCAL_PORT_RANGE_START + LOCAL_PORT_RANGE_SIZE).toBeLessThanOrEqual(32768);
+  it("lets the system pick its local port, because one it picks itself can already be in use", async () => {
+    const connect = vi.spyOn(net, "connect");
+    try {
+      const client = net.connect(port, "127.0.0.1", () => client.write(PAYLOADS["bytes that are not TLS"]!));
+      client.on("error", () => {});
+      await vi.waitFor(() => expect(heldPorts().size).toBe(1));
+      const internalPort = (upstream.address() as net.AddressInfo).port;
+      const own = connect.mock.calls.map(([options]) => options as unknown as net.TcpNetConnectOpts).find((o) => o.port === internalPort);
+      expect(own).toBeDefined();
+      expect(own!.localPort).toBeUndefined();
+      const [held] = [...heldPorts().values()] as { realPort: number }[];
+      expect(held!.realPort).toBe(client.localPort);
+      client.destroy();
+    } finally {
+      connect.mockRestore();
+    }
   });
 });

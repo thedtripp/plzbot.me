@@ -94,7 +94,8 @@ describe("behavior page in a real automated browser", () => {
     await page.keyboard.type(PHRASE, { delay: 0 });
     await page.click("#agree");
     const r = await submit(page);
-    expect(ids(r)).toEqual(expect.arrayContaining(["behavior.teleporting_cursor", "behavior.superhuman_typing"]));
+    const counts = ["moves", "clicks", "teleport_clicks"].map((k) => `${k}=${r.features[`behavior.mouse.${k}`]}`).join(" ");
+    expect(ids(r), counts).toEqual(expect.arrayContaining(["behavior.teleporting_cursor", "behavior.superhuman_typing"]));
     expect(r.verdict).toBe("likely_automated");
     await close();
   }, 20000);

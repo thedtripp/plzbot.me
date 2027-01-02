@@ -10,5 +10,7 @@ export async function resetStoreTables(db: pg.Pool): Promise<void> {
     if (r.rows[0].visits && r.rows[0].s && !r.rows[0].legacy) break;
     await new Promise((res) => setTimeout(res, 50));
   }
-  await db.query("TRUNCATE visits, fingerprint_docs, suppressed_fingerprints");
+  // In a database left from an earlier run the tables exist from the start, so the store may still be running its setup.
+  // Name the tables in the order that setup locks them: the opposite order can deadlock.
+  await db.query("TRUNCATE fingerprint_docs, visits, suppressed_fingerprints");
 }

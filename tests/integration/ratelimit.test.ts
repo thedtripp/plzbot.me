@@ -23,7 +23,7 @@ async function startApp(env: Record<string, string>) {
   const config = loadConfig({ PLZBOT_MODE: "http", PLZBOT_DATABASE_URL: DB_URL, PLZBOT_ADMIN_PASSWORD: PASSWORD, ...env });
   const store = createStore(config, () => {})!;
   await store.query("SELECT 1");
-  await store.query("TRUNCATE visits, fingerprint_docs, suppressed_fingerprints");
+  await store.query("TRUNCATE fingerprint_docs, visits, suppressed_fingerprints");
   const server = http.createServer(createApp(config, store));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   return { server, store, port: (server.address() as any).port as number };

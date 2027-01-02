@@ -54,10 +54,11 @@ function mouseFeatures(events: BehaviorEvent[], f: BehaviorFeatures): void {
   const touches = events.filter((e) => e.k === "touchstart");
   // A tap on a touch screen produces a mousedown with no mousemove; that is not a teleporting cursor.
   const pointerDowns = downs.filter((d) => !touches.some((t) => d.t - t.t >= 0 && d.t - t.t < 500));
-  // Moves that led to this press: those in the window before it, but not ones that belong to the previous press.
+  // Moves that led to this press: those in the window before it, but not ones that belong to the previous press. An
+  // automated move and press can share one timestamp, so a move at the exact moment of a press counts toward neither that press nor the next.
   const teleports = pointerDowns.filter((d) => {
     const prev = downs.filter((o) => o.t < d.t).at(-1)?.t ?? -Infinity;
-    return moves.filter((m) => m.t >= Math.max(d.t - TELEPORT_WINDOW_MS, prev) && m.t < d.t).length <= 1;
+    return moves.filter((m) => m.t >= d.t - TELEPORT_WINDOW_MS && m.t > prev && m.t < d.t).length <= 1;
   }).length;
 
   const angles: number[] = [];
